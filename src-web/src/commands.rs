@@ -54,6 +54,13 @@ fn without_server_path(mut result: InitResult) -> InitResult {
     result
 }
 
+/// The browser never learns the server path (see `without_server_path`), and the web host has
+/// one root, so the wallet name alone says which wallet the page is showing.
+fn on_server_root(mut wallet: WalletRef, taker: &TakerInstance) -> WalletRef {
+    wallet.data_dir = taker.root.to_string_lossy().into_owned();
+    wallet
+}
+
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, AppError> {
     let args = if args.is_null() {
         Value::Object(Default::default())
@@ -79,7 +86,9 @@ pub fn lookup(name: &str) -> Option<&'static Operation> {
 pub static OPERATIONS: &[Operation] = &[
     op("recovery_phrase_saved", false, |ctx, args| {
         let _ = (&ctx, &args);
-        Box::pin(async move { encode(&ops::taker_wallet::recovery_phrase_saved(&*ctx.taker()?)) })
+        Box::pin(
+            async move { encode(&ops::taker_wallet::recovery_phrase_saved(&*ctx.taker()?).await?) },
+        )
     }),
     // Mutating, though it only reads: a read skips CSRF, and on Umbrel the session cookie reaches
     // every app on the host. The phrase must need the login-only token.
@@ -89,12 +98,18 @@ pub static OPERATIONS: &[Operation] = &[
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct Args {
+                wallet: WalletRef,
                 wallet_password: String,
             }
             let body: Args = parse(args)?;
+            let taker = ctx.taker()?;
             encode(
-                &ops::taker_wallet::reveal_recovery_phrase(&*ctx.taker()?, body.wallet_password)
-                    .await?,
+                &ops::taker_wallet::reveal_recovery_phrase(
+                    &taker,
+                    &on_server_root(body.wallet, &taker),
+                    body.wallet_password,
+                )
+                .await?,
             )
         })
     }),
@@ -104,12 +119,15 @@ pub static OPERATIONS: &[Operation] = &[
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct Args {
+                wallet: WalletRef,
                 wallet_password: String,
             }
             let body: Args = parse(args)?;
+            let taker = ctx.taker()?;
             encode(
                 &ops::taker_wallet::confirm_recovery_phrase_saved(
-                    &*ctx.taker()?,
+                    &taker,
+                    &on_server_root(body.wallet, &taker),
                     body.wallet_password,
                 )
                 .await?,

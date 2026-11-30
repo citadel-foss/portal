@@ -13,3 +13,14 @@ pub fn ensure_main_window(window: &tauri::WebviewWindow) -> Result<(), AppError>
     }
     Ok(())
 }
+
+/// Whether the window is now kept out of screenshots, recordings and screen shares. Tao has no
+/// such control on Linux and ignores the request there, so that answer is always no.
+#[tauri::command]
+pub fn protect_screen(window: tauri::WebviewWindow, on: bool) -> Result<bool, AppError> {
+    if cfg!(target_os = "linux") {
+        return Ok(false);
+    }
+    window.set_content_protected(on).map_err(AppError::internal)?;
+    Ok(true)
+}

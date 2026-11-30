@@ -394,6 +394,12 @@ export interface RecoveryPhrase {
   words: string;
 }
 
+/** The wallet a page is showing, as `InitResult` named it. Mirrors `WalletRef` in core. */
+export interface WalletRef {
+  walletName: string;
+  dataDir: string;
+}
+
 export interface RouterInitConfig extends RouterSettings {
   walletPassword: string;
   /** Restore the router's wallet from this registered backup file, with `walletPassword` being

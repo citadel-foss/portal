@@ -7,7 +7,6 @@
   ],
   "permissions": [
     "core:default",
-    "core:window:allow-set-content-protected",
     "dialog:allow-open",
     {
       "identifier": "opener:allow-open-url",
@@ -110,6 +109,7 @@
     "allow-list-wallets",
     "allow-poll-maker",
     "allow-prepare-swap",
+    "allow-protect-screen",
     "allow-quit-app",
     "allow-check-update",
     "allow-install-update",

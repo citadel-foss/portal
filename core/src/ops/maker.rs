@@ -618,14 +618,18 @@ async fn router_wallet_offline(
     // Another Portal on this machine could otherwise start it on the same file meanwhile.
     let dir_lock = crate::storage::lock_wallet_dir(&data_dir)?;
     let password = zeroize::Zeroizing::new(wallet_password);
-    let wallet = tokio::task::spawn_blocking(move || Wallet::open_offline(&file, password))
-        .await
-        .map_err(crate::error::from_wallet_join_error)??;
-    Ok(BackupWallet {
-        wallet: Arc::new(std::sync::RwLock::new(wallet)),
-        _dir_lock: Some(dir_lock),
-        _reservation: Some(reservation),
+    // The worker owns both guards: a cancelled request drops this future, but not the open
+    // still running on its blocking thread.
+    tokio::task::spawn_blocking(move || -> Result<BackupWallet, AppError> {
+        let wallet = Wallet::open_offline(&file, password)?;
+        Ok(BackupWallet {
+            wallet: Arc::new(std::sync::RwLock::new(wallet)),
+            _dir_lock: Some(dir_lock),
+            _reservation: Some(reservation),
+        })
     })
+    .await
+    .map_err(crate::error::from_wallet_join_error)?
 }
 
 fn phrase_not_saved() -> AppError {
@@ -635,8 +639,8 @@ fn phrase_not_saved() -> AppError {
     )
 }
 
-/// False once a create or start has found this router's phrase not yet written down; a start
-/// refuses until it is.
+/// False once a create or start has found this router's phrase not yet written down. Only a
+/// hint for the page: a start decides from the wallet file, which another Portal may have changed.
 pub fn router_recovery_phrase_saved(state: &AppState, router_id: &str) -> Result<bool, AppError> {
     Ok(!state
         .makers
@@ -780,10 +784,6 @@ pub async fn start_maker(
                 ))
             }
             _ => {}
-        }
-        // Known already: skips building a server only to refuse it below.
-        if entry.phrase_unsaved {
-            return Err(phrase_not_saved());
         }
         entry.settings = persisted_settings;
         entry.phase = MakerPhase::Initializing;
@@ -970,6 +970,8 @@ pub async fn start_maker(
     let entry = makers
         .get_mut(&router_id)
         .ok_or_else(|| AppError::maker_not_found(&router_id))?;
+    // Another Portal on this machine may have confirmed the phrase since this one last looked.
+    entry.phrase_unsaved = false;
     entry.runtime = Some(MakerRuntime {
         server,
         thread: None,
@@ -1367,7 +1369,7 @@ mod tests {
     /// The phrase path opens the file itself rather than through `router_wallet`, so it needs its
     /// own proof that a start cannot open the same file meanwhile.
     #[tokio::test]
-    async fn phrase_reads_respect_the_reservation_and_a_failed_confirm_keeps_the_gate() {
+    async fn phrase_reads_respect_the_reservation() {
         let state = Arc::new(AppState::default());
         let router_id = "phrase-reservation".to_string();
         let missing =
@@ -1409,18 +1411,149 @@ mod tests {
             state.makers.lock().unwrap()[&router_id].phase,
             MakerPhase::Stopped
         ));
+    }
 
-        assert!(
-            confirm_router_recovery_phrase_saved(&state, &router_id, "pw".into())
-                .await
-                .is_err()
+    /// Answers the three calls `Wallet::init` makes, so a test can create a real wallet file:
+    /// openswap asks the chain before it writes one.
+    fn fake_core_rpc() -> std::net::SocketAddr {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut stream = stream;
+                    loop {
+                        let mut length = 0;
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" {
+                                break;
+                            }
+                            if let Some((name, value)) = line.split_once(':') {
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    length = value.trim().parse().unwrap();
+                                }
+                            }
+                        }
+                        let mut body = vec![0; length];
+                        reader.read_exact(&mut body).unwrap();
+                        let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                        let result = match request["method"].as_str().unwrap() {
+                            "getblockchaininfo" => serde_json::json!({
+                                "chain": "regtest", "blocks": 100, "headers": 100,
+                                "bestblockhash": "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
+                                "difficulty": 0.0, "mediantime": 0, "verificationprogress": 1.0,
+                                "initialblockdownload": false, "chainwork": "00",
+                                "size_on_disk": 0, "pruned": false, "warnings": "",
+                            }),
+                            "getnetworkinfo" => serde_json::json!({ "version": 290_000 }),
+                            "getblockcount" => serde_json::json!(100),
+                            other => panic!("fake Core RPC got an unexpected {other}"),
+                        };
+                        let reply = serde_json::json!({
+                            "result": result, "error": null, "id": request["id"],
+                        })
+                        .to_string();
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                            reply.len()
+                        );
+                        if stream.write_all(head.as_bytes()).is_err()
+                            || stream.write_all(reply.as_bytes()).is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        addr
+    }
+
+    /// A stopped router whose wallet file exists, as a create leaves it.
+    fn stopped_router_with_wallet(state: &AppState, router_id: &str, dir: &Path) -> PathBuf {
+        use openswap::bitcoind::bitcoincore_rpc::Auth;
+        use openswap::wallet::{AnyBlockchain, BackendConfig, CoreRpcConfig};
+        let settings = MakerSettingsDto::from_init(&named("Test"), dir);
+        let file = wallet_path(dir, &settings.wallet_name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let backend = AnyBlockchain::from_config(&BackendConfig::CoreRpc(CoreRpcConfig {
+            url: fake_core_rpc().to_string(),
+            auth: Auth::UserPass("user".into(), "pass".into()),
+            wallet_name: "test".into(),
+            zmq_addr: "tcp://127.0.0.1:1".into(),
+        }))
+        .unwrap();
+        drop(Wallet::init(&file, backend, "pw".to_string().into()).unwrap());
+        state.makers.lock().unwrap().insert(
+            router_id.to_string(),
+            MakerHandle {
+                settings,
+                runtime: None,
+                phase: MakerPhase::Stopped,
+                generation: 0,
+                phrase_unsaved: true,
+            },
         );
+        file
+    }
+
+    #[tokio::test]
+    async fn a_stopped_routers_phrase_comes_from_its_file_and_a_failed_save_keeps_the_gate() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = Arc::new(AppState::default());
+        let router_id = "phrase-file".to_string();
+        let dir = std::env::temp_dir().join(format!("portal-phrase-test-{}", uuid::Uuid::new_v4()));
+        let file = stopped_router_with_wallet(&state, &router_id, &dir);
+
+        let phrase = reveal_router_recovery_phrase(&state, &router_id, "pw".into())
+            .await
+            .unwrap();
+        assert_eq!(phrase.words.split(' ').count(), 12);
+        let wrong = confirm_router_recovery_phrase_saved(&state, &router_id, "nope".into()).await;
+        assert!(matches!(
+            wrong,
+            Err(AppError {
+                code: ErrorCode::WalletWrongPassword,
+                ..
+            })
+        ));
+
+        // The wallet opens, then the save cannot write its replacement file beside it.
+        let wallets = file.parent().unwrap();
+        std::fs::set_permissions(wallets, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let failed = confirm_router_recovery_phrase_saved(&state, &router_id, "pw".into()).await;
+        std::fs::set_permissions(wallets, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(
+            failed,
+            Err(AppError {
+                code: ErrorCode::Io,
+                ..
+            })
+        ));
         assert!(!router_recovery_phrase_saved(&state, &router_id).unwrap());
+        assert!(!Wallet::open_offline(&file, "pw".to_string().into())
+            .unwrap()
+            .seed_backed_up());
+
+        confirm_router_recovery_phrase_saved(&state, &router_id, "pw".into())
+            .await
+            .unwrap();
+        assert!(router_recovery_phrase_saved(&state, &router_id).unwrap());
+        assert!(Wallet::open_offline(&file, "pw".to_string().into())
+            .unwrap()
+            .seed_backed_up());
         assert!(matches!(
             state.makers.lock().unwrap()[&router_id].phase,
             MakerPhase::Stopped
         ));
-        let _ = std::fs::remove_dir_all(&missing);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

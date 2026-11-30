@@ -207,6 +207,7 @@ pub fn run() {
             blocklist::remove_maker_blocklist,
             // maker logs
             logs::get_maker_logs,
+            native::protect_screen,
             // app lifecycle
             shutdown::quit_app,
             update::check_update,

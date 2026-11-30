@@ -134,28 +134,31 @@ pub async fn restore_wallet_from_mnemonic(
 }
 
 #[tauri::command]
-pub fn recovery_phrase_saved(state: tauri::State<'_, Arc<AppState>>) -> Result<bool, AppError> {
-    Ok(taker_wallet::recovery_phrase_saved(&*desktop_taker(
-        &state,
-    )?))
+pub async fn recovery_phrase_saved(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<bool, AppError> {
+    taker_wallet::recovery_phrase_saved(&*desktop_taker(&state)?).await
 }
 
 #[tauri::command]
 pub async fn reveal_recovery_phrase(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<AppState>>,
+    wallet: WalletRef,
     wallet_password: String,
 ) -> Result<RecoveryPhraseDto, AppError> {
     ensure_main_window(&window)?;
-    taker_wallet::reveal_recovery_phrase(&*desktop_taker(&state)?, wallet_password).await
+    taker_wallet::reveal_recovery_phrase(&*desktop_taker(&state)?, &wallet, wallet_password).await
 }
 
 #[tauri::command]
 pub async fn confirm_recovery_phrase_saved(
     state: tauri::State<'_, Arc<AppState>>,
+    wallet: WalletRef,
     wallet_password: String,
 ) -> Result<(), AppError> {
-    taker_wallet::confirm_recovery_phrase_saved(&*desktop_taker(&state)?, wallet_password).await
+    taker_wallet::confirm_recovery_phrase_saved(&*desktop_taker(&state)?, &wallet, wallet_password)
+        .await
 }
 
 #[tauri::command]

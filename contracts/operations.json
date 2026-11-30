@@ -759,6 +759,15 @@
       "note": "Return the existing safe DTO; bound response size and redact internal details."
     },
     {
+      "name": "protect_screen",
+      "executionClass": "read",
+      "desktop": true,
+      "web": false,
+      "webAdaptation": "replaced",
+      "retryClass": "none",
+      "note": "A browser offers no capture protection; the web host's protectScreen answers false without a call."
+    },
+    {
       "name": "quit_app",
       "executionClass": "read",
       "desktop": true,

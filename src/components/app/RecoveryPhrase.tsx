@@ -50,6 +50,15 @@ function RecoveryPhrasePanel({
   const [error, setError] = useState<string | null>(null);
   const [hiddenNote, setHiddenNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // Until the host says otherwise: a reveal must not be the first the user hears of it.
+  const [exposed, setExposed] = useState(false);
+
+  useEffect(() => {
+    // Off is the state the panel opens in, so asking for it only learns whether the host can.
+    void protectScreen(false)
+      .then((can) => setExposed(!can))
+      .catch(() => setExposed(true));
+  }, []);
 
   function hide(note: string | null) {
     setWords(null);
@@ -99,9 +108,10 @@ function RecoveryPhrasePanel({
     try {
       const phrase = await reveal(password);
       if (departures.current !== departure) return hide("Hidden when you left the window.");
-      // On before the words render. A host that cannot protect the window still shows them:
-      // the protection narrows exposure, it is not what keeps the phrase secret.
-      await protectScreen(true).catch(() => {});
+      // On before the words render. A host that cannot protect the window still shows them,
+      // under a warning: the protection narrows exposure, it is not what keeps the phrase secret.
+      const isProtected = await protectScreen(true).catch(() => false);
+      setExposed(!isProtected);
       if (departures.current !== departure) {
         void protectScreen(false).catch(() => {});
         return hide("Hidden when you left the window.");
@@ -136,6 +146,13 @@ function RecoveryPhrasePanel({
     }
   }
 
+  const exposure = exposed && (
+    <p className="text-[11.5px] leading-5 text-warning">
+      Screenshots and screen sharing can capture this window. Stop any recording or sharing
+      before you show the words.
+    </p>
+  );
+
   if (!words)
     return (
       <form
@@ -146,6 +163,7 @@ function RecoveryPhrasePanel({
         }}
       >
         {hiddenNote && <p className="text-[11.5px] text-subtle">{hiddenNote}</p>}
+        {exposure}
         <PasswordField
           label={subject === "wallet" ? "Wallet password" : "Router wallet password"}
           autoComplete="current-password"
@@ -214,6 +232,7 @@ function RecoveryPhrasePanel({
 
   return (
     <div className="flex flex-col gap-4">
+      {exposure}
       <ol className="grid select-none grid-cols-3 gap-2 font-mono text-[12.5px] max-[520px]:grid-cols-2">
         {words.map((word, i) => (
           <li

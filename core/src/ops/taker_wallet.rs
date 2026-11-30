@@ -30,7 +30,7 @@ use crate::types::{
     AddressTypeDto, AddressValidation, BalancesDto, ConnectionTypeDto, InitConfig, InitResult,
     NewAddress, Outpoint, PathsDto, PriceEstimate, RecoveryPhraseDto, RestoreSelectionView,
     SendFeeEstimate, SendResult, SessionStateDto, TxSummary, UtxoEntry, WalletAddressDto,
-    WalletInfo, WalletListing,
+    WalletInfo, WalletListing, WalletRef,
 };
 
 /// Portal's guard against a mistyped fee rate, for swaps and sends alike: the crate takes any
@@ -335,25 +335,47 @@ pub(crate) async fn confirm_phrase(
     .map_err(from_wallet_join_error)?
 }
 
-pub fn recovery_phrase_saved(taker: &TakerInstance) -> bool {
-    taker
-        .wallet
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .seed_backed_up()
+/// On a blocking thread: a sync holds the wallet's write lock while it waits on the backend.
+pub async fn recovery_phrase_saved(taker: &TakerInstance) -> Result<bool, AppError> {
+    let wallet = taker.wallet.clone();
+    tokio::task::spawn_blocking(move || {
+        wallet
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .seed_backed_up()
+    })
+    .await
+    .map_err(AppError::internal)
+}
+
+/// Sessions are shared across a browser's tabs, so another tab can switch the session to a
+/// different wallet while this one still shows the first; its phrase must not be shown or
+/// confirmed as the first's.
+fn ensure_open_wallet(taker: &TakerInstance, wallet: &WalletRef) -> Result<(), AppError> {
+    if taker.wallet_name != wallet.wallet_name || taker.root != Path::new(&wallet.data_dir) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Another wallet is open now. Reload Portal to see it.",
+        ));
+    }
+    Ok(())
 }
 
 pub async fn reveal_recovery_phrase(
     taker: &TakerInstance,
+    wallet: &WalletRef,
     password: String,
 ) -> Result<RecoveryPhraseDto, AppError> {
+    ensure_open_wallet(taker, wallet)?;
     reveal_phrase(taker.wallet.clone(), password).await
 }
 
 pub async fn confirm_recovery_phrase_saved(
     taker: &TakerInstance,
+    wallet: &WalletRef,
     password: String,
 ) -> Result<(), AppError> {
+    ensure_open_wallet(taker, wallet)?;
     confirm_phrase(taker.wallet.clone(), password).await
 }
 
@@ -1100,7 +1122,7 @@ pub async fn get_new_address(
     address_type: AddressTypeDto,
 ) -> Result<NewAddress, AppError> {
     // A receive address is how a wallet gets funded, so not before its words are written down.
-    if !recovery_phrase_saved(taker) {
+    if !recovery_phrase_saved(taker).await? {
         return Err(AppError::new(
             ErrorCode::RecoveryPhraseNotSaved,
             "Save this wallet's recovery phrase before receiving to it.",

@@ -28,6 +28,7 @@ import type {
   PriceEstimate,
   ProtocolVersion,
   RecoveryPhrase,
+  WalletRef,
   UpdateInfo,
   Changes,
   QuitBlockers,
@@ -180,12 +181,12 @@ export function recoveryPhraseSaved(): Promise<boolean> {
 }
 
 /** Decrypts the open wallet's phrase for this one call; nothing keeps it afterwards. */
-export function revealRecoveryPhrase(walletPassword: string): Promise<RecoveryPhrase> {
-  return invoke("reveal_recovery_phrase", { walletPassword });
+export function revealRecoveryPhrase(wallet: WalletRef, walletPassword: string): Promise<RecoveryPhrase> {
+  return invoke("reveal_recovery_phrase", { wallet, walletPassword });
 }
 
-export function confirmRecoveryPhraseSaved(walletPassword: string): Promise<void> {
-  return invoke("confirm_recovery_phrase_saved", { walletPassword });
+export function confirmRecoveryPhraseSaved(wallet: WalletRef, walletPassword: string): Promise<void> {
+  return invoke("confirm_recovery_phrase_saved", { wallet, walletPassword });
 }
 
 // ---------------------------------------------------------------------------

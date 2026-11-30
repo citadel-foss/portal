@@ -159,6 +159,7 @@ fn main() {
         "import_maker_blocklist",
         "remove_maker_blocklist",
         "get_maker_logs",
+        "protect_screen",
         "quit_app",
         "check_update",
         "install_update",

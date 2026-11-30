@@ -45,6 +45,16 @@ import { REFRESH_INTERVAL_MS } from "./store/wallet-cache";
  */
 function RequireWallet() {
   const initialized = useSessionStore((s) => s.initialized);
+  const walletName = useSessionStore((s) => s.walletName);
+  const dataDir = useSessionStore((s) => s.dataDir);
+  const reveal = useCallback(
+    (password: string) => revealRecoveryPhrase({ walletName: walletName!, dataDir: dataDir! }, password),
+    [walletName, dataDir],
+  );
+  const confirm = useCallback(
+    (password: string) => confirmRecoveryPhraseSaved({ walletName: walletName!, dataDir: dataDir! }, password),
+    [walletName, dataDir],
+  );
 
   // Scoped here rather than in AppShell because this is the only subtree where a wallet is
   // guaranteed to exist — a router-only session would otherwise sync a wallet that isn't
@@ -71,8 +81,8 @@ function RequireWallet() {
   return (
     <RecoveryPhraseGate
       saved={recoveryPhraseSaved}
-      reveal={revealRecoveryPhrase}
-      confirm={confirmRecoveryPhraseSaved}
+      reveal={reveal}
+      confirm={confirm}
       subject="wallet"
     >
       <Outlet />

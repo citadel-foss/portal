@@ -807,6 +807,14 @@ pub struct MakerInitConfig {
     pub mnemonic: Option<String>,
 }
 
+/// The wallet a page is showing, as `InitResult` named it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WalletRef {
+    pub wallet_name: String,
+    pub data_dir: String,
+}
+
 /// A wallet's or router's recovery phrase, decrypted for one response. Wiped on drop, and not
 /// `Debug` or `Clone`, so no copy outlives the response or reaches a log.
 pub struct RecoveryPhraseDto {
