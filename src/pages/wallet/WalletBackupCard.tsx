@@ -1,10 +1,12 @@
 import { Check, Save } from "lucide-react";
-import { useEffect, useState } from "react";
-import { checkBackend } from "../../api/commands";
+import { useCallback, useEffect, useState } from "react";
+import { checkBackend, revealRecoveryPhrase } from "../../api/commands";
+import { ShowRecoveryPhrase } from "../../components/app/RecoveryPhrase";
 import { createBackup } from "../../platform";
 import type { BackendStatus } from "../../api/types";
 import { Card } from "../../components/ui/display";
 import { Button, PasswordField } from "../../components/ui/inputs";
+import { useSessionStore } from "../../store/session";
 import { useToastStore } from "../../store/toast";
 import { formatNumber } from "../../lib/wallet-format";
 
@@ -16,6 +18,12 @@ const MIN_BACKUP_PASSWORD = 8;
  */
 export function WalletFooterCard() {
   const [status, setStatus] = useState<BackendStatus | null>(null);
+  const walletName = useSessionStore((s) => s.walletName);
+  const dataDir = useSessionStore((s) => s.dataDir);
+  const reveal = useCallback(
+    (password: string) => revealRecoveryPhrase({ walletName: walletName!, dataDir: dataDir! }, password),
+    [walletName, dataDir],
+  );
 
   useEffect(() => {
     void checkBackend()
@@ -31,7 +39,7 @@ export function WalletFooterCard() {
             Wallet backup
           </h2>
           <p className="mt-1 text-[11px] text-muted">
-            An encrypted export for recovery or migration
+            The recovery phrase, and an encrypted export for recovery or migration
           </p>
         </div>
         <span
@@ -61,6 +69,9 @@ export function WalletFooterCard() {
         </span>
       </div>
 
+      <div className="border-b border-line p-5">
+        <ShowRecoveryPhrase subject="wallet" reveal={reveal} />
+      </div>
       <div className="p-5">
         <BackupForm />
       </div>

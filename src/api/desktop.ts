@@ -71,4 +71,5 @@ export const host: Host = {
     routerId === undefined
       ? tauriInvoke<string>("backup_wallet", { password, walletPassword })
       : tauriInvoke<string>("backup_maker_wallet", { routerId, password, walletPassword }),
+  protectScreen: (on) => tauriInvoke<boolean>("protect_screen", { on }),
 };

@@ -71,6 +71,9 @@ export interface Host {
   /** Called once an update is installed. Resolves only if the host is back and the page has
    *  been told to reload; rejects if it never came back. */
   awaitRestart(): Promise<void>;
+  /** Keeps the window out of screenshots, recordings and screen shares while `on`. Resolves
+   *  whether it is: never in a browser, which offers no such control, nor on Linux. */
+  protectScreen(on: boolean): Promise<boolean>;
 }
 
 /** Mirrors `RestoreSelectionView` in core. */
