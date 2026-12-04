@@ -438,7 +438,7 @@ export function MarketPage() {
   const buckets: Record<RouterStatus, Router[]> = { good, bad, unresponsive };
   const displayed = tab === "suppressed" ? [] : buckets[tab];
   const countLabel =
-    tab === "suppressed" ? `${suppressed.length} suppressed makers` : `${displayed.length} ${tab} offers`;
+    tab === "suppressed" ? `${suppressed.length} suppressed routers` : `${displayed.length} ${tab} offers`;
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -641,7 +641,7 @@ export function MarketPage() {
                 suppressed.length === 0 ? (
                   <div className="grid min-h-[220px] place-items-center gap-2.5 text-center text-[13px] text-subtle">
                     <Inbox size={42} strokeWidth={1.6} className="text-primary" />
-                    <strong className="text-[15px] text-foreground">No suppressed makers</strong>
+                    <strong className="text-[15px] text-foreground">No suppressed routers</strong>
                     <span className="max-w-md">Routers retired as stale are held here, so an unchanged announcement cannot recreate them.</span>
                   </div>
                 ) : (
