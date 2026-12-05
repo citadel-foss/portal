@@ -376,6 +376,22 @@ pub struct OfferDto {
     pub bond_txid: String,
     pub bond_vout: u32,
     pub bond_is_spent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lightning: Option<LightningTermsDto>,
+}
+
+/// A router's Lightning swap terms, as its offer advertises them. The router computes the limits
+/// from its live channels when asked, so they are only as fresh as the last offer fetch.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightningTermsDto {
+    pub swap_in: bool,
+    pub swap_out: bool,
+    pub base_fee: u64,
+    pub amount_relative_fee_pct: f64,
+    pub min_size: u64,
+    pub max_swap_in: u64,
+    pub max_swap_out: u64,
 }
 
 #[derive(Debug, serde::Serialize)]

@@ -331,6 +331,21 @@ export interface Offer {
   bondTxid: string;
   bondVout: number;
   bondIsSpent: boolean;
+  /** Present only when the router serves Lightning swaps. Mirrors `LightningTermsDto` in core. */
+  lightning?: LightningTerms;
+}
+
+/** Limits are computed from the router's live channels at offer time. */
+export interface LightningTerms {
+  /** On-chain to Lightning. */
+  swapIn: boolean;
+  /** Lightning to on-chain. */
+  swapOut: boolean;
+  baseFee: number;
+  amountRelativeFeePct: number;
+  minSize: number;
+  maxSwapIn: number;
+  maxSwapOut: number;
 }
 
 export interface Router {
