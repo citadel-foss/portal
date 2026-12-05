@@ -94,6 +94,7 @@ import { useToastStore } from "../../store/toast";
 import { LogPanel } from "../../components/app/LogPanel";
 import { BlocklistCard } from "../../components/app/BlocklistCard";
 import { FaucetButton } from "../../components/app/FaucetButton";
+import { RouterLightningPanel } from "./RouterLightningPanel";
 import { routerNameError } from "./router-defaults";
 import { formatTimestamp } from "../../components/ui/report";
 import { useHeaderActionsStore } from "../../store/header-actions";
@@ -103,10 +104,11 @@ import {
   useRouterWalletSnapshot,
 } from "../../store/router-wallet-cache";
 
-type Tab = "overview" | "wallet" | "logs" | "settings";
+type Tab = "overview" | "wallet" | "lightning" | "logs" | "settings";
 const TAB_OPTIONS: { value: Tab; label: string }[] = [
   { value: "overview", label: "Overview" },
   { value: "wallet", label: "Tx" },
+  { value: "lightning", label: "Lightning" },
   { value: "logs", label: "Logs" },
   { value: "settings", label: "Settings" },
 ];
@@ -1650,6 +1652,7 @@ export function RouterWorkspacePage() {
             </div>
           )}
           {tab === "wallet" && <WalletPanel routerId={id} running={running} />}
+          {tab === "lightning" && <RouterLightningPanel routerId={id} />}
           {tab === "logs" && <LogsPanel routerId={id} />}
           {tab === "settings" && (
             <SettingsPanel

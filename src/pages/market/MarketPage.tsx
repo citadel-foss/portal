@@ -1,5 +1,5 @@
 import { openExternal } from "../../platform";
-import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, Inbox, RefreshCw, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, Inbox, RefreshCw, Search, Zap } from "lucide-react";
 import { motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOffers, pollRouter, removeRouter, syncOfferbook } from "../../api/commands";
@@ -147,6 +147,53 @@ function FidelityBondModal({ router, onClose }: { router: Router; onClose: () =>
           </button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+function LightningTermsModal({ router, onClose }: { router: Router; onClose: () => void }) {
+  const terms = router.offer!.lightning!;
+  const direction = (offered: boolean, max: number) =>
+    offered ? (
+      <>
+        Up to <SatsAmount sats={max} />
+      </>
+    ) : (
+      <span className="text-subtle">Not offered</span>
+    );
+  return (
+    <Modal title="Lightning Terms" onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
+        <div className="col-span-2 min-w-0 rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Tor Address</span>
+          <strong className="block truncate font-mono text-[13px] text-foreground" title={router.address}>
+            {routerName(router.address)}
+          </strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">On-chain → Lightning</span>
+          <strong className="font-mono text-[13px] text-foreground">{direction(terms.swapIn, terms.maxSwapIn)}</strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Lightning → On-chain</span>
+          <strong className="font-mono text-[13px] text-foreground">{direction(terms.swapOut, terms.maxSwapOut)}</strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Fee</span>
+          <strong className="font-mono text-[13px] text-foreground">
+            <SatsAmount sats={terms.baseFee} /> + {formatNumber(terms.amountRelativeFeePct, 6)}%
+          </strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Minimum</span>
+          <strong className="font-mono text-[13px] text-foreground">
+            <SatsAmount sats={terms.minSize} />
+          </strong>
+        </div>
+      </div>
+      <p className="mt-3 text-[12px] leading-[1.5] text-subtle">
+        Limits come from the router&apos;s channels when its offer was last fetched.
+      </p>
     </Modal>
   );
 }
@@ -341,6 +388,7 @@ export function MarketPage() {
   const [removing, setRemoving] = useState(false);
   const [feeCalcRouter, setFeeCalcRouter] = useState<Router | null>(null);
   const [bondRouter, setBondRouter] = useState<Router | null>(null);
+  const [lightningRouter, setLightningRouter] = useState<Router | null>(null);
   const [footerTick, setFooterTick] = useState(0);
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -693,16 +741,28 @@ export function MarketPage() {
                       key={router.address}
                       className={`grid ${ROUTER_ROW_HEIGHT} ${ROUTER_TABLE_GRID} items-center gap-3 px-3 py-2.5 font-mono ${ROUTER_ROW_TEXT} transition-colors hover:bg-[var(--color-hover)]`}
                     >
-                      {offer?.name ? (
-                        <div className="flex min-w-0 flex-col leading-[1.35]">
-                          <span className={`truncate font-semibold text-foreground ${ROUTER_NAME_TEXT}`}>{offer.name}</span>
-                          <span className="truncate text-[0.82em] text-subtle">{routerName(router.address)}</span>
-                        </div>
-                      ) : (
-                        <div className="leading-[1.45] text-muted">
-                          {routerName(router.address)}
-                        </div>
-                      )}
+                      <div className="flex min-w-0 items-center gap-2">
+                        {offer?.name ? (
+                          <div className="flex min-w-0 flex-col leading-[1.35]">
+                            <span className={`truncate font-semibold text-foreground ${ROUTER_NAME_TEXT}`}>{offer.name}</span>
+                            <span className="truncate text-[0.82em] text-subtle">{routerName(router.address)}</span>
+                          </div>
+                        ) : (
+                          <div className="min-w-0 truncate leading-[1.45] text-muted">
+                            {routerName(router.address)}
+                          </div>
+                        )}
+                        {offer?.lightning && (
+                          <button
+                            type="button"
+                            title="View Lightning terms"
+                            onClick={() => setLightningRouter(router)}
+                            className="flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-widest text-warning hover:bg-warning/20"
+                          >
+                            <Zap size={11} strokeWidth={2.2} /> LN
+                          </button>
+                        )}
+                      </div>
                       <div className="text-right font-semibold text-primary">
                         {formatNumber(offer?.baseFee ?? 0)}
                       </div>
@@ -773,6 +833,7 @@ export function MarketPage() {
 
       {feeCalcRouter && <FeeCalculatorModal router={feeCalcRouter} onClose={() => setFeeCalcRouter(null)} />}
       {bondRouter && <FidelityBondModal router={bondRouter} onClose={() => setBondRouter(null)} />}
+      {lightningRouter && <LightningTermsModal router={lightningRouter} onClose={() => setLightningRouter(null)} />}
       {removeTarget && (
         <ConfirmRemoveModal
           address={removeTarget.address}

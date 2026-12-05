@@ -13,7 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   estimateSwapFunding,
   getBtcPrice,
@@ -66,6 +66,8 @@ import { NowPanel, Vitals } from "./circuit/panels";
 import { useSwapCircuit } from "./circuit/useSwapCircuit";
 import { RecoveryCard, SwapReportsCard } from "./SwapSideCards";
 import { RouteBuilder } from "./RouteBuilder";
+import { LightningPay } from "./LightningPay";
+import { LightningReceive } from "./LightningReceive";
 import { estimateRouterFee, estimateRouteRouterFees } from "../../lib/market-format";
 import { classifySpendType, formatDuration, formatNumber, formatUnitAmount, type Unit, useUnitAmount } from "../../lib/wallet-format";
 import { RECOVERY_UI_ENABLED } from "../../store/recovery";
@@ -134,8 +136,17 @@ function Elapsed({
   return <>{elapsedLabel(startedAt)}</>;
 }
 
+type Mode = "coinswap" | "pay" | "receive";
+const MODES: { value: Mode; label: string }[] = [
+  { value: "coinswap", label: "Coinswap" },
+  { value: "pay", label: "Pay invoice" },
+  { value: "receive", label: "Receive" },
+];
+
 export function SwapPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode = MODES.find((m) => m.value === searchParams.get("mode"))?.value ?? "coinswap";
   const pushToast = useToastStore((s) => s.push);
   const walletSyncStatus = useWalletCacheStore((s) => s.syncStatus);
   const walletSyncError = useWalletCacheStore((s) => s.syncError);
@@ -1226,18 +1237,38 @@ export function SwapPage() {
     );
   }
 
+  const header = (
+    <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 pb-4">
+      <div>
+        <h1 className="font-header text-[26px] font-bold text-foreground">
+          Initiate Swap
+        </h1>
+        <p className="mt-1 text-[13.5px] text-muted">
+          {mode === "coinswap"
+            ? "Route a private Bitcoin swap through multiple routers over Tor."
+            : "Pay and receive over Lightning, settled on-chain with a router."}
+        </p>
+      </div>
+      <SegmentedToggle
+        groupId="swap-mode"
+        value={mode}
+        onChange={(next) => setSearchParams(next === "coinswap" ? {} : { mode: next }, { replace: true })}
+        options={MODES}
+      />
+    </div>
+  );
+
+  if (mode !== "coinswap")
+    return (
+      <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
+        {header}
+        {mode === "pay" ? <LightningPay /> : <LightningReceive />}
+      </div>
+    );
+
   return (
     <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
-      <div className="flex shrink-0 items-start justify-between gap-3 pb-4">
-        <div>
-          <h1 className="font-header text-[26px] font-bold text-foreground">
-            Initiate Swap
-          </h1>
-          <p className="mt-1 text-[13.5px] text-muted">
-            Route a private Bitcoin swap through multiple routers over Tor.
-          </p>
-        </div>
-      </div>
+      {header}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card className="flex flex-col gap-5 border-line-strong p-6">

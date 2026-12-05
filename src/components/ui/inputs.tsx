@@ -519,7 +519,7 @@ export function SegmentedToggle<T extends string>({
           disabled={opt.disabled}
           onClick={() => onChange(opt.value)}
           title={opt.title}
-          className={`relative flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-full px-3.5 text-[11.5px] font-medium outline-none transition-colors focus-visible:shadow-ring active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`relative flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11.5px] sm:px-3.5 font-medium outline-none transition-colors focus-visible:shadow-ring active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40 ${
             value === opt.value
               ? "text-primary"
               : "text-muted hover:text-foreground"
