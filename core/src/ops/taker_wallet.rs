@@ -337,24 +337,27 @@ pub(crate) async fn confirm_phrase(
 
 /// Confirmed, or never stored. A wallet made before the crate stored phrases has none to show,
 /// so it can never be confirmed; gating it would lock its funds away. Shared with the router.
-pub(crate) fn phrase_gate_open(wallet: &Wallet) -> bool {
-    // No accessor says whether a phrase is stored. A missing one is refused before any password
-    // check, so a placeholder password tells the two apart.
-    wallet.seed_backed_up()
-        || matches!(
-            wallet.get_wallet_mnemonic(Zeroizing::new(" ".to_string())),
-            Err(WalletError::MnemonicUnavailable)
-        )
-}
-
-/// On a blocking thread: a sync holds the wallet's write lock while it waits on the backend.
-pub async fn recovery_phrase_saved(taker: &TakerInstance) -> Result<bool, AppError> {
-    let wallet = taker.wallet.clone();
+///
+/// On a blocking thread: a sync holds the wallet's write lock while it waits on the backend, and
+/// an unconfirmed stored phrase costs a full PBKDF2 derivation to tell apart. A panic there keeps
+/// the gate shut.
+pub(crate) async fn phrase_gate_open(wallet: Arc<RwLock<Wallet>>) -> bool {
     tokio::task::spawn_blocking(move || {
-        phrase_gate_open(&wallet.read().unwrap_or_else(|e| e.into_inner()))
+        let wallet = wallet.read().unwrap_or_else(|e| e.into_inner());
+        // No accessor says whether a phrase is stored. A missing one is refused before any
+        // password check, so a placeholder password tells the two apart.
+        wallet.seed_backed_up()
+            || matches!(
+                wallet.get_wallet_mnemonic(Zeroizing::new(" ".to_string())),
+                Err(WalletError::MnemonicUnavailable)
+            )
     })
     .await
-    .map_err(AppError::internal)
+    .unwrap_or(false)
+}
+
+pub async fn recovery_phrase_saved(taker: &TakerInstance) -> Result<bool, AppError> {
+    Ok(phrase_gate_open(taker.wallet.clone()).await)
 }
 
 /// Sessions are shared across a browser's tabs, so another tab can switch the session to a

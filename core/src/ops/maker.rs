@@ -444,9 +444,7 @@ pub async fn init_maker(
             return Err(error);
         }
     };
-    let phrase_unsaved = !crate::ops::taker_wallet::phrase_gate_open(
-        &server.wallet.read().unwrap_or_else(|e| e.into_inner()),
-    );
+    let phrase_unsaved = !crate::ops::taker_wallet::phrase_gate_open(server.wallet.clone()).await;
     if let Err(error) = maker_settings::save(&settings) {
         server.watch_service.shutdown();
         drop(server);
@@ -938,9 +936,7 @@ pub async fn start_maker(
     };
     // A running router can be funded, so its words must be written down first. That includes a
     // wallet this start just created because its file was gone.
-    let backed_up = crate::ops::taker_wallet::phrase_gate_open(
-        &server.wallet.read().unwrap_or_else(|e| e.into_inner()),
-    );
+    let backed_up = crate::ops::taker_wallet::phrase_gate_open(server.wallet.clone()).await;
     if !backed_up {
         server.watch_service.shutdown();
         drop(server);
@@ -1537,18 +1533,22 @@ mod tests {
         let unconfirmed = Wallet::open_offline(&file, "pw".to_string().into()).unwrap();
         assert!(!unconfirmed.seed_backed_up());
         assert!(
-            !crate::ops::taker_wallet::phrase_gate_open(&unconfirmed),
+            !crate::ops::taker_wallet::phrase_gate_open(Arc::new(unconfirmed.into())).await,
             "a stored phrase not yet confirmed keeps the gate"
         );
-        drop(unconfirmed);
 
         confirm_router_recovery_phrase_saved(&state, &router_id, "pw".into())
             .await
             .unwrap();
         assert!(router_recovery_phrase_saved(&state, &router_id).unwrap());
-        assert!(crate::ops::taker_wallet::phrase_gate_open(
-            &Wallet::open_offline(&file, "pw".to_string().into()).unwrap()
-        ));
+        assert!(
+            crate::ops::taker_wallet::phrase_gate_open(Arc::new(
+                Wallet::open_offline(&file, "pw".to_string().into())
+                    .unwrap()
+                    .into()
+            ))
+            .await
+        );
         assert!(matches!(
             state.makers.lock().unwrap()[&router_id].phase,
             MakerPhase::Stopped
