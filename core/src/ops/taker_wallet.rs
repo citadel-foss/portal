@@ -335,14 +335,23 @@ pub(crate) async fn confirm_phrase(
     .map_err(from_wallet_join_error)?
 }
 
+/// Confirmed, or never stored. A wallet made before the crate stored phrases has none to show,
+/// so it can never be confirmed; gating it would lock its funds away. Shared with the router.
+pub(crate) fn phrase_gate_open(wallet: &Wallet) -> bool {
+    // No accessor says whether a phrase is stored. A missing one is refused before any password
+    // check, so a placeholder password tells the two apart.
+    wallet.seed_backed_up()
+        || matches!(
+            wallet.get_wallet_mnemonic(Zeroizing::new(" ".to_string())),
+            Err(WalletError::MnemonicUnavailable)
+        )
+}
+
 /// On a blocking thread: a sync holds the wallet's write lock while it waits on the backend.
 pub async fn recovery_phrase_saved(taker: &TakerInstance) -> Result<bool, AppError> {
     let wallet = taker.wallet.clone();
     tokio::task::spawn_blocking(move || {
-        wallet
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .seed_backed_up()
+        phrase_gate_open(&wallet.read().unwrap_or_else(|e| e.into_inner()))
     })
     .await
     .map_err(AppError::internal)
