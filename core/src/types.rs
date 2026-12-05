@@ -397,6 +397,10 @@ pub struct OfferBookView {
     pub good: Vec<MakerDto>,
     pub bad: Vec<MakerDto>,
     pub unresponsive: Vec<MakerDto>,
+    /// Addresses OpenSwap is holding back from the visible book (stale makers it retired
+    /// from discovery). Addresses only: they carry no offer and no usable state, and removing
+    /// one clears the hold without guaranteeing the router returns with a valid offer.
+    pub suppressed_makers: Vec<String>,
     pub syncing: bool,
 }
 

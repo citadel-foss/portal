@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use openswap::taker::offers::{MakerOfferCandidate, MakerState, OfferBook};
+use openswap::taker::offers::{MakerAddress, MakerOfferCandidate, MakerState, OfferBook};
 
 use crate::error::{AppError, ErrorCode};
 use crate::state::{try_lock_taker, TakerInstance};
@@ -74,31 +74,39 @@ fn to_maker_dto(m: MakerOfferCandidate) -> MakerDto {
 /// writes it after every poll, so the market stays readable for the hours a swap owns the
 /// mutex instead of going blank for the whole of it.
 pub fn get_offers(state: &TakerInstance) -> Result<OfferBookView, AppError> {
-    let makers = match try_lock_taker(&state.taker) {
+    let book = match try_lock_taker(&state.taker) {
         Ok(guard) => guard
             .as_ref()
             .ok_or_else(AppError::not_initialized)?
-            .fetch_offers()?
-            .all_makers(),
-        // Parsed directly rather than through `OfferBookHandle::load_or_create`, which logs a line
-        // and rewrites the file on every call — once per poll for the length of a swap, racing
-        // the sync service that owns the file.
+            .fetch_offers()?,
         Err(busy) if busy.code == ErrorCode::SwapInProgress => {
-            match std::fs::read(state.data_dir.join("offerbook.json")) {
-                Ok(bytes) => serde_json::from_slice::<OfferBook>(&bytes)
-                    .map_err(AppError::internal)?
-                    .all_makers(),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                Err(e) => return Err(AppError::internal(e)),
-            }
+            read_offerbook_file(&state.data_dir.join("offerbook.json"))?
         }
         Err(other) => return Err(other),
     };
+    offer_book_view(&book, state.is_offerbook_syncing.load(Ordering::Relaxed))
+}
+
+/// Parsed directly rather than through `OfferBookHandle::load_or_create`, which logs a line
+/// and rewrites the file on every call — once per poll for the length of a swap, racing
+/// the sync service that owns the file. A missing file is an empty book.
+fn read_offerbook_file(path: &std::path::Path) -> Result<OfferBook, AppError> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<OfferBook>(&bytes).map_err(AppError::internal),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(OfferBook::default()),
+        Err(e) => Err(AppError::internal(e)),
+    }
+}
+
+/// Builds the market view from one offerbook snapshot. Both read paths of `get_offers` come
+/// through here, so they cannot disagree about what is visible or suppressed.
+fn offer_book_view(book: &OfferBook, syncing: bool) -> Result<OfferBookView, AppError> {
+    let suppressed_makers = suppressed_addresses(book)?;
 
     let mut good = Vec::new();
     let mut bad = Vec::new();
     let mut unresponsive = Vec::new();
-    for maker in makers {
+    for maker in book.all_makers() {
         match maker.state {
             MakerState::Good => good.push(to_maker_dto(maker)),
             MakerState::Banned(_) => bad.push(to_maker_dto(maker)),
@@ -110,8 +118,30 @@ pub fn get_offers(state: &TakerInstance) -> Result<OfferBookView, AppError> {
         good,
         bad,
         unresponsive,
-        syncing: state.is_offerbook_syncing.load(Ordering::Relaxed),
+        suppressed_makers,
+        syncing,
     })
+}
+
+/// Addresses held in OpenSwap's suppression records, sorted.
+///
+/// The crate keeps that map private and offers no accessor, so this reads the same
+/// serialized form the crate writes to `offerbook.json`: a `suppressed_makers` object keyed by
+/// address, omitted entirely when empty. Only the keys leave this function. Retry times,
+/// fidelity metadata and retained state stay inside the crate. A key that is not a valid
+/// address is skipped, as the crate itself does when it loads the file.
+fn suppressed_addresses(book: &OfferBook) -> Result<Vec<String>, AppError> {
+    let value = serde_json::to_value(book).map_err(AppError::internal)?;
+    let mut addresses: Vec<String> = value
+        .get("suppressed_makers")
+        .and_then(|v| v.as_object())
+        .into_iter()
+        .flat_map(|map| map.keys())
+        .filter(|key| MakerAddress::try_from((*key).clone()).is_ok())
+        .cloned()
+        .collect();
+    addresses.sort();
+    Ok(addresses)
 }
 
 /// Maker discovery over Nostr + Tor; can take 30-60s+. `syncing` in get_offers is our own
@@ -203,7 +233,30 @@ pub async fn remove_maker(
 
 #[cfg(test)]
 mod tests {
-    use super::visible_name;
+    use super::{offer_book_view, read_offerbook_file, suppressed_addresses, visible_name};
+    use openswap::taker::offers::OfferBook;
+
+    // Valid v3 onion addresses, generated with the checksum OpenSwap validates on load.
+    const ADDR_A: &str = "e4mhr6fje62fm2wjkh6icwyy36wy2ayc2yordwamxyk3pi5ak2xympad.onion";
+    const ADDR_B: &str = "qyfejqk3mopt2sauxm4wcgymsguhcu6xdg4duk2xlzfpecl33l2on4id.onion";
+    const ADDR_C: &str = "ips54jnbcaxl6iza4xyhzpb6j6ft7m5rzq74jn7uutalmnl4wp3n6qad.onion";
+
+    fn suppression_record() -> serde_json::Value {
+        serde_json::json!({
+            "fidelity_outpoint": null,
+            "fidelity_expiry_height": null,
+            "retry_after_ts": 0
+        })
+    }
+
+    fn book_with_suppressed(addresses: &[&str]) -> OfferBook {
+        let records: serde_json::Map<String, serde_json::Value> = addresses
+            .iter()
+            .map(|a| ((*a).to_string(), suppression_record()))
+            .collect();
+        let value = serde_json::json!({ "makers": [], "suppressed_makers": records });
+        serde_json::from_value(value).expect("fixture offerbook parses")
+    }
 
     #[test]
     fn invisible_characters_cannot_disguise_a_name() {
@@ -211,5 +264,79 @@ mod tests {
         assert_eq!(visible_name("Asteroid\u{200B} Destroyer"), "Asteroid Destroyer");
         assert_eq!(visible_name("\u{2066}\u{FEFF}"), "");
         assert_eq!(visible_name("satoshi's lounge"), "satoshi's lounge");
+    }
+
+    #[test]
+    fn suppressed_addresses_are_all_listed_in_sorted_order() {
+        let book = book_with_suppressed(&[ADDR_C, ADDR_A]);
+        assert_eq!(
+            suppressed_addresses(&book).unwrap(),
+            vec![ADDR_A.to_string(), ADDR_C.to_string()]
+        );
+    }
+
+    #[test]
+    fn empty_suppression_map_lists_nothing() {
+        let book = book_with_suppressed(&[]);
+        assert!(suppressed_addresses(&book).unwrap().is_empty());
+    }
+
+    #[test]
+    fn offerbook_without_suppressed_field_lists_nothing() {
+        // Older offerbook files predate the field; the crate omits it when empty.
+        let book: OfferBook = serde_json::from_str(r#"{"makers":[]}"#).unwrap();
+        assert!(suppressed_addresses(&book).unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_suppression_keys_are_skipped() {
+        let book = book_with_suppressed(&["not-an-onion.onion", ADDR_B]);
+        assert_eq!(
+            suppressed_addresses(&book).unwrap(),
+            vec![ADDR_B.to_string()]
+        );
+    }
+
+    #[test]
+    fn view_exposes_suppressed_addresses_without_visible_makers() {
+        let book = book_with_suppressed(&[ADDR_B]);
+        let view = offer_book_view(&book, false).unwrap();
+        assert!(view.good.is_empty() && view.bad.is_empty() && view.unresponsive.is_empty());
+        assert_eq!(view.suppressed_makers, vec![ADDR_B.to_string()]);
+
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["suppressedMakers"], serde_json::json!([ADDR_B]));
+        assert!(json.get("suppressed_makers").is_none());
+    }
+
+    #[test]
+    fn persisted_file_yields_the_same_suppressed_list_as_the_live_book() {
+        // The swap-in-progress path reads the file the sync service wrote. It must list the
+        // same addresses the in-memory book reports for the normal path.
+        let book = book_with_suppressed(&[ADDR_A, ADDR_C]);
+        let live = suppressed_addresses(&book).unwrap();
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("portal-offerbook-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("offerbook.json");
+        std::fs::write(&path, serde_json::to_vec(&book).unwrap()).unwrap();
+
+        let from_file = read_offerbook_file(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(suppressed_addresses(&from_file).unwrap(), live);
+        assert_eq!(live, vec![ADDR_A.to_string(), ADDR_C.to_string()]);
+    }
+
+    #[test]
+    fn missing_offerbook_file_is_an_empty_book() {
+        let path = std::env::temp_dir().join("portal-offerbook-does-not-exist/offerbook.json");
+        let book = read_offerbook_file(&path).unwrap();
+        assert!(suppressed_addresses(&book).unwrap().is_empty());
     }
 }

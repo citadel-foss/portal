@@ -346,6 +346,8 @@ export interface OfferBookView {
   good: Router[];
   bad: Router[];
   unresponsive: Router[];
+  /** Addresses held in OpenSwap's suppression records. Carry no offer or state. */
+  suppressedMakers: string[];
   syncing: boolean;
 }
 

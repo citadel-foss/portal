@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOffers, pollRouter, removeRouter, syncOfferbook } from "../../api/commands";
 import { isAppError } from "../../api/types";
-import type { Router } from "../../api/types";
+import type { OfferBookView, Router } from "../../api/types";
 import { Card, IndeterminateBar, Modal, SatsAmount, StatStrip, Tooltip } from "../../components/ui/display";
 import { Button } from "../../components/ui/inputs";
 import { estimateRouterFee, routerName } from "../../lib/market-format";
@@ -12,6 +12,10 @@ import { explorerTxUrl, formatNumber } from "../../lib/wallet-format";
 import { useToastStore } from "../../store/toast";
 
 type RouterStatus = "good" | "bad" | "unresponsive";
+// Suppressed records are not routers: they carry no offer or usable state, so they get their own
+// tab rather than joining the router buckets.
+type MarketTab = RouterStatus | "suppressed";
+type RemoveTarget = { address: string; suppressed: boolean };
 type SortKey = "baseFee" | "liquidityFee" | "timeRate" | "maxSwap" | "bond";
 type SortDir = "asc" | "desc";
 
@@ -23,10 +27,11 @@ type SortDir = "asc" | "desc";
 const OFFERBOOK_REREAD_MS = 60 * 1000;
 
 // Muted (desaturated) variants of the success/warning/danger tokens, one per router status.
-const STATUS_TAB_CLASS: Record<RouterStatus, { text: string; glow: string }> = {
+const STATUS_TAB_CLASS: Record<MarketTab, { text: string; glow: string }> = {
   good: { text: "text-success", glow: "bg-success/15 shadow-[0_0_12px_color-mix(in_oklab,var(--color-success)_35%,transparent)]" },
   bad: { text: "text-danger", glow: "bg-danger/15 shadow-[0_0_12px_color-mix(in_oklab,var(--color-danger)_35%,transparent)]" },
   unresponsive: { text: "text-warning", glow: "bg-warning/15 shadow-[0_0_12px_color-mix(in_oklab,var(--color-warning)_35%,transparent)]" },
+  suppressed: { text: "text-primary", glow: "bg-primary/15 shadow-[0_0_12px_color-mix(in_oklab,var(--color-primary)_35%,transparent)]" },
 };
 
 // Each clamp() has a vw term so text scales smoothly with the window instead of at breakpoints.
@@ -271,7 +276,39 @@ function FeeCalculatorModal({ router, onClose }: { router: Router; onClose: () =
   );
 }
 
-function ConfirmRemoveModal({ address, onConfirm, onCancel, removing }: { address: string; onConfirm: () => void; onCancel: () => void; removing: boolean }) {
+function ConfirmRemoveModal({
+  address,
+  suppressed,
+  onConfirm,
+  onCancel,
+  removing,
+}: {
+  address: string;
+  suppressed: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  removing: boolean;
+}) {
+  if (suppressed) {
+    return (
+      <Modal
+        title="Clear suppression record?"
+        onClose={onCancel}
+        footer={
+          <>
+            <Button variant="secondary" onClick={onCancel} disabled={removing}>Cancel</Button>
+            <Button onClick={onConfirm} loading={removing}>Remove</Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-muted">
+          Remove the suppression record for <span className="font-mono text-foreground">{routerName(address)}</span>.
+          This clears the local record only. The router must still be rediscovered and return a valid offer
+          before it becomes available for swaps.
+        </p>
+      </Modal>
+    );
+  }
   return (
     <Modal
       title="Remove router?"
@@ -295,11 +332,12 @@ export function MarketPage() {
   const [good, setGood] = useState<Router[]>([]);
   const [bad, setBad] = useState<Router[]>([]);
   const [unresponsive, setUnresponsive] = useState<Router[]>([]);
+  const [suppressed, setSuppressed] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [tab, setTab] = useState<RouterStatus>("good");
+  const [tab, setTab] = useState<MarketTab>("good");
   const [pollingAddresses, setPollingAddresses] = useState<ReadonlySet<string>>(new Set());
-  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
   const [removing, setRemoving] = useState(false);
   const [feeCalcRouter, setFeeCalcRouter] = useState<Router | null>(null);
   const [bondRouter, setBondRouter] = useState<Router | null>(null);
@@ -310,10 +348,11 @@ export function MarketPage() {
   const pushToast = useToastStore((s) => s.push);
   const pushFailure = useToastStore((s) => s.pushFailure);
 
-  const applyOfferBook = useCallback((view: { good: Router[]; bad: Router[]; unresponsive: Router[] }) => {
+  const applyOfferBook = useCallback((view: OfferBookView) => {
     setGood(view.good);
     setBad(view.bad);
     setUnresponsive(view.unresponsive);
+    setSuppressed(view.suppressedMakers);
   }, []);
 
   const load = useCallback(async () => {
@@ -397,7 +436,9 @@ export function MarketPage() {
   }, [good]);
 
   const buckets: Record<RouterStatus, Router[]> = { good, bad, unresponsive };
-  const displayed = buckets[tab];
+  const displayed = tab === "suppressed" ? [] : buckets[tab];
+  const countLabel =
+    tab === "suppressed" ? `${suppressed.length} suppressed routers` : `${displayed.length} ${tab} offers`;
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -463,7 +504,9 @@ export function MarketPage() {
     if (!removeTarget) return;
     setRemoving(true);
     try {
-      await removeRouter(removeTarget);
+      // Both kinds go through the same removal; the backend clears a visible entry and a
+      // suppression record alike, and the reload below reflects whichever it was.
+      await removeRouter(removeTarget.address);
       await load();
       setRemoveTarget(null);
     } catch (e) {
@@ -539,7 +582,8 @@ export function MarketPage() {
                 ["good", "Good Routers", good.length],
                 ["bad", "Bad Routers", bad.length],
                 ["unresponsive", "Unresponsive", unresponsive.length],
-              ] as [RouterStatus, string, number][]
+                ["suppressed", "Suppressed", suppressed.length],
+              ] as [MarketTab, string, number][]
             ).map(([value, label, count]) => (
               <button
                 key={value}
@@ -564,7 +608,7 @@ export function MarketPage() {
             ))}
           </div>
           <div className="flex items-center gap-3">
-            <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">{displayed.length} {tab} offers</span>
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">{countLabel}</span>
           </div>
         </div>
 
@@ -572,17 +616,19 @@ export function MarketPage() {
             clipping the Actions column; the inner box keeps header and rows one width. */}
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="min-w-fit">
-            <div
-              className={`sticky top-0 z-1 grid ${ROUTER_TABLE_GRID} gap-3 bg-surface-raised px-7.5 pb-2.5 pt-3.5 font-mono ${ROUTER_HEADER_TEXT} uppercase tracking-widest text-subtle`}
-            >
-              <div>Router</div>
-              <SortHeader label="Base Fee" sortKey="baseFee" active={sortKey} dir={sortDir} onSort={toggleSort} />
-              <SortHeader label="Fee %" sortKey="liquidityFee" active={sortKey} dir={sortDir} onSort={toggleSort} />
-              <SortHeader label="Time Rate" sortKey="timeRate" active={sortKey} dir={sortDir} onSort={toggleSort} />
-              <SortHeader label="Max Swap" sortKey="maxSwap" active={sortKey} dir={sortDir} onSort={toggleSort} />
-              <SortHeader label="Fidelity Bond" sortKey="bond" active={sortKey} dir={sortDir} onSort={toggleSort} />
-              <div className="text-right">Actions</div>
-            </div>
+            {tab !== "suppressed" && (
+              <div
+                className={`sticky top-0 z-1 grid ${ROUTER_TABLE_GRID} gap-3 bg-surface-raised px-7.5 pb-2.5 pt-3.5 font-mono ${ROUTER_HEADER_TEXT} uppercase tracking-widest text-subtle`}
+              >
+                <div>Router</div>
+                <SortHeader label="Base Fee" sortKey="baseFee" active={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Fee %" sortKey="liquidityFee" active={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Time Rate" sortKey="timeRate" active={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Max Swap" sortKey="maxSwap" active={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Fidelity Bond" sortKey="bond" active={sortKey} dir={sortDir} onSort={toggleSort} />
+                <div className="text-right">Actions</div>
+              </div>
+            )}
 
             <div className="flex flex-col divide-y divide-line px-4.5 pb-3 font-numeric tabular-nums">
               {loading ? (
@@ -591,6 +637,40 @@ export function MarketPage() {
                   <strong className="text-[15px] text-foreground">Syncing market data...</strong>
                   <span>Fetching routers over Tor network</span>
                 </div>
+              ) : tab === "suppressed" ? (
+                suppressed.length === 0 ? (
+                  <div className="grid min-h-[220px] place-items-center gap-2.5 text-center text-[13px] text-subtle">
+                    <Inbox size={42} strokeWidth={1.6} className="text-primary" />
+                    <strong className="text-[15px] text-foreground">No suppressed routers</strong>
+                    <span className="max-w-md">Routers retired as stale are held here, so an unchanged announcement cannot recreate them.</span>
+                  </div>
+                ) : (
+                  <>
+                    <p className="pt-3 pb-1 text-[12.5px] text-subtle">
+                      These records hold stale routers back from the market. Clearing one does not make that router
+                      available: it must be rediscovered and return a valid offer before it can be used for swaps.
+                    </p>
+                    {suppressed.map((address) => (
+                      <div
+                        key={address}
+                        className={`flex ${ROUTER_ROW_HEIGHT} items-center justify-between gap-3 px-3 py-2.5 font-mono ${ROUTER_ROW_TEXT} transition-colors hover:bg-[var(--color-hover)]`}
+                      >
+                        <div className="flex min-w-0 flex-col leading-[1.35]">
+                          <span className="truncate font-semibold text-foreground">{routerName(address)}</span>
+                          <span className="truncate text-[0.82em] text-subtle" title={address}>{address}</span>
+                        </div>
+                        <TooltipButton
+                          tooltip="Clear this suppression record. The router still has to be rediscovered and return a valid offer before it can be used for swaps."
+                          onClick={() => setRemoveTarget({ address, suppressed: true })}
+                          disabled={removing}
+                          danger
+                        >
+                          Remove
+                        </TooltipButton>
+                      </div>
+                    ))}
+                  </>
+                )
               ) : good.length + bad.length + unresponsive.length === 0 ? (
                 <div className="grid min-h-[220px] place-items-center gap-2.5 text-center text-[13px] text-subtle">
                   <Inbox size={42} strokeWidth={1.6} className="text-primary" />
@@ -671,7 +751,7 @@ export function MarketPage() {
                         )}
                         <TooltipButton
                           tooltip="Remove this router from your local offerbook so it no longer appears in market results."
-                          onClick={() => setRemoveTarget(router.address)}
+                          onClick={() => setRemoveTarget({ address: router.address, suppressed: false })}
                           danger
                         >
                           Remove
@@ -686,7 +766,7 @@ export function MarketPage() {
         </div>
 
         <div className="flex min-h-[54px] shrink-0 items-center justify-end border-t border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
-          Showing {displayed.length} {tab} offers · {new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+          Showing {countLabel} · {new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
           <span className="hidden">{footerTick}</span>
         </div>
       </Card>
@@ -695,7 +775,8 @@ export function MarketPage() {
       {bondRouter && <FidelityBondModal router={bondRouter} onClose={() => setBondRouter(null)} />}
       {removeTarget && (
         <ConfirmRemoveModal
-          address={removeTarget}
+          address={removeTarget.address}
+          suppressed={removeTarget.suppressed}
           removing={removing}
           onConfirm={() => void confirmRemove()}
           onCancel={() => setRemoveTarget(null)}
