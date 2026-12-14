@@ -402,6 +402,10 @@ export function getRouterLightning(routerId: string): Promise<RouterLightning> {
   return invoke("get_maker_lightning", { routerId });
 }
 
+export function getRouterNodeAddress(routerId: string): Promise<string> {
+  return invoke("get_maker_node_address", { routerId });
+}
+
 export function fundRouterNode(
   routerId: string,
   amountSats: number,
@@ -422,8 +426,10 @@ export function openRouterChannel(
   routerId: string,
   peer: string,
   amountSats: number,
+  pushSats?: number | null,
+  announceChannel?: boolean,
 ): Promise<string> {
-  return invoke("open_maker_channel", { routerId, peer, amountSats });
+  return invoke("open_maker_channel", { routerId, peer, amountSats, pushSats, announceChannel });
 }
 
 export function closeRouterChannel(

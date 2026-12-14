@@ -144,6 +144,7 @@ fn main() {
         "sync_maker_wallet",
         "list_maker_fidelity_bonds",
         "get_maker_lightning",
+        "get_maker_node_address",
         "fund_maker_node",
         "sweep_maker_node",
         "open_maker_channel",

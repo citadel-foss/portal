@@ -189,6 +189,7 @@ pub fn run() {
             maker_wallet::sync_maker_wallet,
             maker_wallet::list_maker_fidelity_bonds,
             maker_lightning::get_maker_lightning,
+            maker_lightning::get_maker_node_address,
             maker_lightning::fund_maker_node,
             maker_lightning::sweep_maker_node,
             maker_lightning::open_maker_channel,

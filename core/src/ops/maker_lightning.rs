@@ -191,6 +191,20 @@ pub async fn get_maker_lightning(
     .map_err(AppError::internal)?
 }
 
+pub async fn get_maker_node_address(
+    state: &Arc<AppState>,
+    router_id: String,
+) -> Result<String, AppError> {
+    let ln = lightning_backend(state, &router_id)?;
+    tokio::task::spawn_blocking(move || {
+        ln.new_onchain_address()
+            .map(|addr| addr.to_string())
+            .map_err(map_ln_error)
+    })
+    .await
+    .map_err(AppError::internal)?
+}
+
 pub async fn fund_maker_node(
     state: &Arc<AppState>,
     router_id: String,
@@ -267,6 +281,8 @@ pub async fn open_maker_channel(
     router_id: String,
     peer: String,
     amount_sats: u64,
+    push_sats: Option<u64>,
+    announce_channel: Option<bool>,
 ) -> Result<String, AppError> {
     let (node_pubkey, address) = parse_peer(&peer)?;
     if amount_sats == 0 {
@@ -275,6 +291,19 @@ pub async fn open_maker_channel(
             "Enter a channel amount greater than 0 sats.",
         ));
     }
+    let push_to_counterparty_msat = match push_sats.filter(|&s| s > 0) {
+        Some(push) if push >= amount_sats => {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                "Push amount must be less than the channel amount.",
+            ));
+        }
+        Some(push) => Some(push.checked_mul(1000).ok_or_else(|| {
+            AppError::new(ErrorCode::InvalidInput, "Push amount is too large.")
+        })?),
+        None => None,
+    };
+    let announce = announce_channel.unwrap_or(false);
     let ln = lightning_backend(state, &router_id)?;
 
     tokio::task::spawn_blocking(move || -> Result<String, AppError> {
@@ -293,8 +322,8 @@ pub async fn open_maker_channel(
                 node_pubkey,
                 address,
                 channel_amount: Amount::from_sat(amount_sats),
-                push_to_counterparty_msat: None,
-                announce_channel: false,
+                push_to_counterparty_msat,
+                announce_channel: announce,
             })
             .map_err(map_ln_error)?;
         Ok(id.0)

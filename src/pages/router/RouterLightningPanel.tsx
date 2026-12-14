@@ -1,18 +1,22 @@
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, Cpu, Plus, RefreshCw, Zap } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, Cpu, Plus, QrCode, RefreshCw, Zap } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   closeRouterChannel,
   fundRouterNode,
   getRouterLightning,
+  getRouterNodeAddress,
   openRouterChannel,
   sweepRouterNode,
 } from "../../api/commands";
 import type { RouterChannel, RouterLightning } from "../../api/types";
 import {
+  AddressQr,
   BalanceAmount,
   Card,
   CopyButton,
+  Disclosure,
   EmptyState,
+  Identifier,
   Modal,
   Notice,
   SatsAmount,
@@ -28,10 +32,13 @@ const LABEL = "font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle";
 const PEER_URI = /^(0[23][0-9a-f]{64})@[^\s@]+:\d{1,5}$/i;
 const REFRESH_MS = 15_000;
 
+type ChannelFilter = "all" | "ready" | "pending";
+
 const short = (value: string) => (value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-8)}` : value);
 const sats = (input: string) => Math.floor(Number(input.replace(/\D/g, ""))) || 0;
 
 function ChannelState({ channel }: { channel: RouterChannel }) {
+  if (channel.state === "ready" && !channel.usable) return <StatusChip tone="warning">Offline</StatusChip>;
   if (channel.state === "ready") return <StatusChip tone="success">Ready</StatusChip>;
   if (channel.state === "closed") return <StatusChip tone="subtle">Closed</StatusChip>;
   if (channel.state === "open_failed") return <StatusChip tone="danger">Failed</StatusChip>;
@@ -39,35 +46,112 @@ function ChannelState({ channel }: { channel: RouterChannel }) {
   return <StatusChip tone="warning">Pending{conf}</StatusChip>;
 }
 
-function LiquidityBar({
-  outbound,
-  inbound,
-  pending = false,
+function channelDotClass(channel: RouterChannel): string {
+  if (channel.state === "ready" && channel.usable) {
+    return "bg-success shadow-[0_0_10px_color-mix(in_oklab,var(--color-success)_50%,transparent)]";
+  }
+  if (channel.state === "open_failed") {
+    return "bg-danger shadow-[0_0_10px_color-mix(in_oklab,var(--color-danger)_45%,transparent)]";
+  }
+  if (channel.state === "closed") return "bg-subtle";
+  return "bg-warning shadow-[0_0_10px_color-mix(in_oklab,var(--color-warning)_45%,transparent)]";
+}
+
+function ChannelCard({
+  channel,
+  onClose,
 }: {
-  outbound: number;
-  inbound: number;
-  pending?: boolean;
+  channel: RouterChannel;
+  onClose: () => void;
 }) {
-  const total = outbound + inbound;
-  const sendShare = total > 0 ? (outbound / total) * 100 : 0;
+  const alias = KNOWN_PEERS.find((p) => p.uri.startsWith(`${channel.counterparty}@`))?.alias;
+  const total = channel.outbound + channel.inbound;
+  const sendShare = total > 0 ? Math.round((channel.outbound / total) * 100) : 0;
+  const pending = channel.state === "pending";
+  const closable = channel.state !== "closed" && channel.state !== "open_failed";
+
   return (
-    <div className="min-w-45">
-      <div className="h-1.5 overflow-hidden rounded-pill bg-line-strong">
-        {pending ? (
-          <div className="h-full w-full bg-[repeating-linear-gradient(135deg,var(--color-primary)_0_6px,transparent_6px_12px)] opacity-60" />
-        ) : (
-          <div className="h-full bg-primary" style={{ width: `${sendShare}%` }} />
-        )}
+    <article className="lift flex flex-col rounded-card border border-line-strong bg-surface-raised/55 p-5 transition-colors hover:border-primary/35">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${channelDotClass(channel)}`} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="truncate font-mono text-[13.5px] font-semibold text-foreground"
+                title={channel.counterparty}
+              >
+                {alias ?? short(channel.counterparty)}
+              </span>
+              <CopyButton text={channel.counterparty} title="Copy peer ID" />
+            </div>
+            {alias && (
+              <span className="block truncate font-mono text-[10.5px] text-subtle" title={channel.counterparty}>
+                {short(channel.counterparty)}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0">
+          <ChannelState channel={channel} />
+        </div>
       </div>
-      <div className="mt-1.5 flex justify-between gap-3 font-mono text-[10px] text-subtle">
-        <span>
-          {pending ? "Pending" : "Can send"} <SatsAmount sats={outbound} className="text-primary" />
-        </span>
-        <span>
-          Can receive <SatsAmount sats={inbound} className="text-muted" />
-        </span>
+
+      <div className="mt-4 grid grid-cols-3 overflow-hidden rounded-control border border-line bg-line max-[460px]:grid-cols-1 [&>*]:bg-surface/80 [&>*]:px-3 [&>*]:py-2.5 [&>*:not(:last-child)]:mr-px max-[460px]:[&>*:not(:last-child)]:mr-0 max-[460px]:[&>*:not(:last-child)]:mb-px">
+        <div className="min-w-0">
+          <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-subtle">Capacity</span>
+          <strong className="mt-1 block truncate text-[13.5px] font-semibold leading-none text-foreground">
+            <SatsAmount sats={channel.capacity} />
+          </strong>
+        </div>
+        <div className="min-w-0">
+          <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-subtle">Can send</span>
+          <strong className="mt-1 block truncate text-[13.5px] font-semibold leading-none text-primary">
+            <SatsAmount sats={channel.outbound} />
+          </strong>
+        </div>
+        <div className="min-w-0">
+          <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-subtle">Can receive</span>
+          <strong className="mt-1 block truncate text-[13.5px] font-semibold leading-none text-foreground">
+            <SatsAmount sats={channel.inbound} />
+          </strong>
+        </div>
       </div>
-    </div>
+
+      <div className="mt-3.5">
+        <div className="h-2 overflow-hidden rounded-pill bg-line-strong">
+          {pending ? (
+            <div className="h-full w-full bg-[repeating-linear-gradient(135deg,var(--color-primary)_0_6px,transparent_6px_12px)] opacity-60" />
+          ) : (
+            <div
+              className="h-full bg-primary transition-[width] duration-300"
+              style={{ width: `${sendShare}%` }}
+            />
+          )}
+        </div>
+        <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10.5px] text-subtle">
+          <span>{pending ? "Waiting for confirmations" : `${sendShare}% outbound`}</span>
+          <span>{channel.isOutbound ? "Opened by you" : "Opened by peer"}</span>
+        </div>
+      </div>
+
+      <div className="mt-auto pt-4">
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-3.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-subtle">ID</span>
+            <span className="truncate font-mono text-[11px] text-muted" title={channel.channelId}>
+              {short(channel.channelId)}
+            </span>
+            <CopyButton text={channel.channelId} title="Copy channel ID" />
+          </div>
+          {closable && (
+            <Button size="sm" variant="secondary" onClick={onClose}>
+              Close
+            </Button>
+          )}
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -133,19 +217,30 @@ function OpenChannelModal({
   const pushFailure = useToastStore((s) => s.pushFailure);
   const [peer, setPeer] = useState("");
   const [amountInput, setAmountInput] = useState("");
+  const [visibility, setVisibility] = useState<"private" | "public">("private");
+  const [pushInput, setPushInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const amount = sats(amountInput);
+  const push = sats(pushInput);
   const trimmed = peer.trim();
   const peerError = trimmed && !PEER_URI.test(trimmed) ? "Enter pubkey@host:port." : undefined;
+  const pushError =
+    push > 0 && amount > 0 && push >= amount ? "Push amount must be less than the channel amount." : undefined;
   const shortage = amount > nodeWallet ? amount - nodeWallet : 0;
-  const valid = PEER_URI.test(trimmed) && amount > 0 && shortage === 0;
+  const valid = PEER_URI.test(trimmed) && amount > 0 && shortage === 0 && !pushError;
 
   async function submit() {
     if (!valid || submitting) return;
     setSubmitting(true);
     try {
-      await openRouterChannel(routerId, trimmed, amount);
+      await openRouterChannel(
+        routerId,
+        trimmed,
+        amount,
+        push > 0 ? push : null,
+        visibility === "public",
+      );
       pushToast("success", "Channel opening. It becomes usable once its funding transaction confirms.");
       onOpened();
       onClose();
@@ -186,12 +281,113 @@ function OpenChannelModal({
             </div>
           </Notice>
         )}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[12.5px] font-medium text-muted">Visibility</span>
+            <SegmentedToggle
+              groupId="ln-open-visibility"
+              value={visibility}
+              onChange={setVisibility}
+              options={[
+                { value: "private", label: "Private" },
+                { value: "public", label: "Public" },
+              ]}
+            />
+          </div>
+          <p className="text-[11.5px] text-subtle">
+            {visibility === "public"
+              ? "Announced to the Lightning gossip graph for public routing."
+              : "Unannounced channel — works for swaps without broadcasting to the gossip graph."}
+          </p>
+        </div>
+        <Disclosure label="Advanced options">
+          <TextField
+            label="Push to peer (sats, optional)"
+            inputMode="numeric"
+            placeholder="0"
+            value={pushInput}
+            onChange={(e) => setPushInput(e.target.value.replace(/[^\d,_\s]/g, ""))}
+            error={pushError}
+            hint="Gives sats to the peer on open for immediate inbound capacity. Cannot be undone."
+          />
+        </Disclosure>
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button variant="secondary" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
           <Button disabled={!valid} loading={submitting} onClick={() => void submit()}>
             Open channel
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function NodeAddressModal({
+  routerId,
+  onClose,
+}: {
+  routerId: string;
+  onClose: () => void;
+}) {
+  const [address, setAddress] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchAddress = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setAddress(await getRouterNodeAddress(routerId));
+    } catch (e) {
+      setError((e as { message?: string })?.message ?? "Could not generate a node deposit address.");
+    } finally {
+      setLoading(false);
+    }
+  }, [routerId]);
+
+  useEffect(() => {
+    void fetchAddress();
+  }, [fetchAddress]);
+
+  return (
+    <Modal title="Deposit to node wallet" onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        <p className="text-[12.5px] leading-5 text-muted">
+          Send on-chain BTC here to fund this router&apos;s Lightning node wallet directly.
+        </p>
+        {error ? (
+          <Notice tone="warning">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{error}</span>
+              <Button size="sm" variant="secondary" onClick={() => void fetchAddress()}>
+                Retry
+              </Button>
+            </div>
+          </Notice>
+        ) : (
+          <div className="flex flex-col items-center gap-4 rounded-control border border-line bg-surface-raised p-5">
+            <AddressQr address={address} alt="Lightning node deposit address QR code" />
+            <div className="flex w-full flex-col gap-1.5 border-t border-line pt-3.5">
+              <span className={LABEL}>On-chain address</span>
+              {loading && !address ? (
+                <span className="font-mono text-[12px] text-subtle">Generating address…</span>
+              ) : address ? (
+                <div className="flex items-start justify-between gap-2">
+                  <Identifier value={address} className="text-[12px] leading-5 text-foreground" />
+                  <CopyButton text={address} title="Copy deposit address" />
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
+        <div className="flex justify-between gap-2 border-t border-line pt-4">
+          <Button variant="secondary" loading={loading} onClick={() => void fetchAddress()}>
+            New address
+          </Button>
+          <Button variant="secondary" onClick={onClose}>
+            Done
           </Button>
         </div>
       </div>
@@ -410,7 +606,9 @@ export function RouterLightningPanel({
   const [data, setData] = useState<RouterLightning | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<ChannelFilter>("all");
   const [openModal, setOpenModal] = useState(false);
+  const [addressModal, setAddressModal] = useState(false);
   const [closing, setClosing] = useState<RouterChannel | null>(null);
   const [fundsModal, setFundsModal] = useState<{ direction: "fund" | "sweep"; initial?: number } | null>(null);
   const inFlight = useRef(false);
@@ -450,6 +648,20 @@ export function RouterLightningPanel({
     const id = setInterval(() => void load(), REFRESH_MS);
     return () => clearInterval(id);
   }, [load, running]);
+
+  const channels = data?.channels ?? [];
+  const channelCounts = useMemo(
+    () => ({
+      all: channels.length,
+      ready: channels.filter((ch) => ch.state === "ready").length,
+      pending: channels.filter((ch) => ch.state === "pending").length,
+    }),
+    [channels],
+  );
+  const visibleChannels = useMemo(
+    () => (filter === "all" ? channels : channels.filter((ch) => ch.state === filter)),
+    [channels, filter],
+  );
 
   if (!running) {
     return (
@@ -521,13 +733,17 @@ export function RouterLightningPanel({
     );
   }
 
-  const totalBalance = data.balances.nodeOnchainSpendable + data.balances.lightningTotal;
+  const totalBalance = data.balances.nodeOnchainTotal + data.balances.lightningTotal;
+  const pendingOnchain = Math.max(
+    0,
+    data.balances.nodeOnchainTotal - data.balances.nodeOnchainSpendable - data.balances.anchorReserve,
+  );
   const totalLiquidity = data.canSend + data.canReceive;
   const outboundShare = totalLiquidity > 0 ? Math.round((data.canSend / totalLiquidity) * 100) : 0;
-  const readyChannels = data.channels.filter((ch) => ch.state === "ready").length;
+  const readyChannels = channelCounts.ready;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {error && (
         <Notice tone="warning">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -552,7 +768,7 @@ export function RouterLightningPanel({
               <BalanceAmount sats={totalBalance} size="hero" />
             </strong>
             <p className="mt-2 text-[12px] text-muted">
-              Node wallet + {data.channels.length} {data.channels.length === 1 ? "channel" : "channels"}
+              Node wallet + {channels.length} {channels.length === 1 ? "channel" : "channels"}
             </p>
             <div
               className="mt-5 grid grid-cols-2 overflow-hidden rounded-control border border-line bg-line
@@ -563,6 +779,14 @@ export function RouterLightningPanel({
                 <strong className="mt-1 block text-[16px] font-semibold leading-none text-foreground">
                   <BalanceAmount sats={data.balances.nodeOnchainSpendable} />
                 </strong>
+                {(pendingOnchain > 0 || data.balances.anchorReserve > 0) && (
+                  <span className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-[10px] text-subtle">
+                    {pendingOnchain > 0 && <span>+{formatNumber(pendingOnchain)} unconfirmed</span>}
+                    {data.balances.anchorReserve > 0 && (
+                      <span>{formatNumber(data.balances.anchorReserve)} reserve</span>
+                    )}
+                  </span>
+                )}
               </span>
               <span className="text-[11px] text-muted">
                 Lightning balance
@@ -586,6 +810,10 @@ export function RouterLightningPanel({
           </div>
 
           <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
+            <Button size="sm" variant="secondary" onClick={() => setAddressModal(true)}>
+              <QrCode size={13} />
+              Deposit
+            </Button>
             <Button size="sm" variant="secondary" onClick={() => setFundsModal({ direction: "fund" })}>
               Fund from router wallet
             </Button>
@@ -619,7 +847,10 @@ export function RouterLightningPanel({
           </div>
           <div className="mt-3 flex items-center gap-2">
             <Cpu size={14} className="flex-none text-primary" />
-            <span className="truncate font-mono text-[14px] font-semibold text-foreground">
+            <span
+              className="truncate font-mono text-[14px] font-semibold text-foreground"
+              title={data.node.nodeId}
+            >
               {short(data.node.nodeId)}
             </span>
           </div>
@@ -654,14 +885,14 @@ export function RouterLightningPanel({
             </div>
           </div>
           <p className="mt-2.5 text-[11.5px] text-muted">
-            {readyChannels} ready of {data.channels.length} {data.channels.length === 1 ? "channel" : "channels"}
+            {readyChannels} ready of {channels.length} {channels.length === 1 ? "channel" : "channels"}
           </p>
         </Card>
 
         <Card className="flex flex-col justify-between border-line-strong p-5 transition-colors duration-200 hover:border-primary/30">
           <div className="absolute inset-x-5 top-0 h-px bg-primary opacity-55" />
           <div className="flex items-center justify-between gap-2">
-            <span className={LABEL}>Swap-in</span>
+            <span className={LABEL}>On-chain → Lightning</span>
             <StatusChip tone={data.canSend > 0 ? "primary" : "subtle"}>
               {data.canSend > 0 ? "Active" : "Idle"}
             </StatusChip>
@@ -670,86 +901,65 @@ export function RouterLightningPanel({
             <ArrowUpRight size={16} className="flex-none" />
             <BalanceAmount sats={data.canSend} />
           </strong>
-          <p className="mt-2.5 text-[11.5px] text-muted">Outbound capacity available for swaps</p>
+          <p className="mt-2.5 text-[11.5px] text-muted">Outbound capacity for swap-in</p>
         </Card>
 
         <Card className="flex flex-col justify-between border-line-strong p-5 transition-colors duration-200 hover:border-primary/30">
           <div className="absolute inset-x-5 top-0 h-px bg-warning opacity-55" />
           <div className="flex items-center justify-between gap-2">
-            <span className={LABEL}>Swap-out</span>
+            <span className={LABEL}>Lightning → On-chain</span>
             <StatusChip tone="subtle">Paused</StatusChip>
           </div>
           <strong className="mt-3 flex items-center gap-1.5 text-[22px] font-bold leading-none text-muted">
             <ArrowDownLeft size={16} className="flex-none" />
             <BalanceAmount sats={data.canReceive} />
           </strong>
-          <p className="mt-2.5 text-[11.5px] text-muted">Paused by the swap protocol for now</p>
+          <p className="mt-2.5 text-[11.5px] text-muted">Swap-out paused by protocol</p>
         </Card>
       </div>
 
-      <Card className="border-line-strong">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="flex items-baseline gap-3">
-            <h3 className="font-header text-[15px] font-bold text-foreground">Channels</h3>
-            <span className={LABEL}>{data.channels.length}</span>
+      <section className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="font-header text-[16px] font-bold text-foreground">Channels</h3>
+            {channels.length > 0 && (
+              <SegmentedToggle
+                groupId="ln-channel-filter"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "All", suffix: <span>{channelCounts.all}</span> },
+                  { value: "ready", label: "Ready", suffix: <span>{channelCounts.ready}</span> },
+                  { value: "pending", label: "Pending", suffix: <span>{channelCounts.pending}</span> },
+                ]}
+              />
+            )}
           </div>
           <Button size="sm" onClick={() => setOpenModal(true)}>
             <Plus size={14} strokeWidth={2.2} />
             Open channel
           </Button>
-        </header>
-        {data.channels.length === 0 ? (
-          <div className="p-6">
+        </div>
+
+        {channels.length === 0 ? (
+          <Card className="border-line-strong p-6">
             <EmptyState
               title="No channels yet"
               description="Fund the node wallet and open a channel to start serving Lightning swaps."
             />
-          </div>
+          </Card>
+        ) : visibleChannels.length === 0 ? (
+          <Card className="border-line-strong p-6">
+            <EmptyState title="No channels in this view" description="Choose another status filter." />
+          </Card>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line font-mono text-[10px] uppercase tracking-[0.16em] text-subtle">
-                  <th className="px-5 py-3 font-medium">Peer</th>
-                  <th className="px-4 py-3 text-right font-medium">Capacity</th>
-                  <th className="px-4 py-3 font-medium">Liquidity</th>
-                  <th className="px-4 py-3 font-medium">State</th>
-                  <th className="px-5 py-3 text-right font-medium" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {data.channels.map((ch) => (
-                  <tr key={ch.userChannelId} className="transition-colors hover:bg-[var(--color-hover)]">
-                    <td className="px-5 py-3.5">
-                      <span className="font-mono text-[12px] text-foreground">{short(ch.counterparty)}</span>
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <SatsAmount sats={ch.capacity} className="text-[12.5px] font-semibold text-foreground" />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <LiquidityBar
-                        outbound={ch.outbound}
-                        inbound={ch.inbound}
-                        pending={ch.state === "pending"}
-                      />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <ChannelState channel={ch} />
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      {ch.state !== "closed" && ch.state !== "open_failed" && (
-                        <Button size="sm" variant="secondary" onClick={() => setClosing(ch)}>
-                          Close
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {visibleChannels.map((ch) => (
+              <ChannelCard key={ch.userChannelId} channel={ch} onClose={() => setClosing(ch)} />
+            ))}
           </div>
         )}
-      </Card>
+      </section>
 
       {data.swaps.length > 0 && (
         <Card className="border-line-strong">
@@ -773,7 +983,7 @@ export function RouterLightningPanel({
                   <tr key={sw.id} className="transition-colors hover:bg-[var(--color-hover)]">
                     <td className="px-5 py-3">
                       <StatusChip tone={sw.direction === "in" ? "primary" : "subtle"}>
-                        {sw.direction === "in" ? "Swap-in" : "Swap-out"}
+                        {sw.direction === "in" ? "On-chain → LN" : "LN → On-chain"}
                       </StatusChip>
                     </td>
                     <td className="px-4 py-3 font-mono text-[12px] text-muted">{short(sw.id)}</td>
@@ -803,6 +1013,9 @@ export function RouterLightningPanel({
           }}
           onOpened={() => void load()}
         />
+      )}
+      {addressModal && (
+        <NodeAddressModal routerId={routerId} onClose={() => setAddressModal(false)} />
       )}
       {closing && (
         <CloseChannelModal

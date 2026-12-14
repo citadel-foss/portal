@@ -19,6 +19,16 @@ pub async fn get_maker_lightning(
 }
 
 #[tauri::command]
+pub async fn get_maker_node_address(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<AppState>>,
+    router_id: String,
+) -> Result<String, AppError> {
+    crate::native::ensure_main_window(&window)?;
+    maker_lightning::get_maker_node_address(&state, router_id).await
+}
+
+#[tauri::command]
 pub async fn fund_maker_node(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<AppState>>,
@@ -49,9 +59,19 @@ pub async fn open_maker_channel(
     router_id: String,
     peer: String,
     amount_sats: u64,
+    push_sats: Option<u64>,
+    announce_channel: Option<bool>,
 ) -> Result<String, AppError> {
     crate::native::ensure_main_window(&window)?;
-    maker_lightning::open_maker_channel(&state, router_id, peer, amount_sats).await
+    maker_lightning::open_maker_channel(
+        &state,
+        router_id,
+        peer,
+        amount_sats,
+        push_sats,
+        announce_channel,
+    )
+    .await
 }
 
 #[tauri::command]

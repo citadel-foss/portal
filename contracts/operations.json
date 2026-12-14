@@ -678,6 +678,15 @@
       "note": "Redacted snapshot of the router's Lightning node, balances, channels and in-flight swaps."
     },
     {
+      "name": "get_maker_node_address",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "idempotent-key",
+      "note": "Generates a fresh on-chain receive address on the router's Lightning node wallet."
+    },
+    {
       "name": "fund_maker_node",
       "executionClass": "durable",
       "desktop": true,

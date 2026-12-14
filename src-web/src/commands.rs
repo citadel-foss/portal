@@ -1070,6 +1070,17 @@ pub static DURABLE: &[Operation] = &[
             )
         })
     }),
+    op("get_maker_node_address", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+            }
+            let body: Args = parse(args)?;
+            encode(&ops::maker_lightning::get_maker_node_address(&ctx.rt, body.router_id).await?)
+        })
+    }),
     op("fund_maker_node", true, |ctx, args| {
         Box::pin(async move {
             #[derive(serde::Deserialize)]
@@ -1120,6 +1131,8 @@ pub static DURABLE: &[Operation] = &[
                 router_id: String,
                 peer: String,
                 amount_sats: u64,
+                push_sats: Option<u64>,
+                announce_channel: Option<bool>,
             }
             let body: Args = parse(args)?;
             encode(
@@ -1128,6 +1141,8 @@ pub static DURABLE: &[Operation] = &[
                     body.router_id,
                     body.peer,
                     body.amount_sats,
+                    body.push_sats,
+                    body.announce_channel,
                 )
                 .await?,
             )
