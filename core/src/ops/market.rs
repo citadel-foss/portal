@@ -42,6 +42,7 @@ fn to_maker_dto(m: MakerOfferCandidate) -> MakerDto {
         MakerState::Banned(_) => "bad",
         MakerState::Unavailable(_) => "unresponsive",
     };
+    let features = m.features().to_vec();
     let offer = m.offer.map(|o| {
         let bond = &o.fidelity.bond;
         let outpoint = bond.outpoint();
@@ -62,7 +63,7 @@ fn to_maker_dto(m: MakerOfferCandidate) -> MakerDto {
     });
     MakerDto {
         address: m.address.to_string(),
-        features: m.features,
+        features,
         offer,
         state: state.to_string(),
     }
