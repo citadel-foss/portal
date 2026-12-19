@@ -158,7 +158,18 @@ fn apply_runtime_config(settings: &mut MakerSettingsDto) -> Result<(), AppError>
     settings.base_fee = config.base_fee;
     settings.amount_relative_fee_pct = config.amount_relative_fee_pct;
     settings.time_relative_fee_pct = config.time_relative_fee_pct;
+    settings.ldk_server_url = non_empty(config.ldk_server_url);
+    settings.ldk_api_key_path = non_empty(config.ldk_api_key_path);
+    settings.ldk_tls_cert_path = non_empty(config.ldk_tls_cert_path);
     Ok(())
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        // Openswap writes ldk_* values unquoted into config.toml; strip control chars so a pasted
+        // value can never inject a second config line.
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
 }
 
 /// Write the editable runtime settings to the file the standalone maker daemon also uses.
@@ -197,6 +208,9 @@ fn apply_settings(config: &mut MakerServerConfig, settings: &MakerSettingsDto) {
     config.base_fee = settings.base_fee;
     config.amount_relative_fee_pct = settings.amount_relative_fee_pct;
     config.time_relative_fee_pct = settings.time_relative_fee_pct;
+    config.ldk_server_url = non_empty(settings.ldk_server_url.clone());
+    config.ldk_api_key_path = non_empty(settings.ldk_api_key_path.clone());
+    config.ldk_tls_cert_path = non_empty(settings.ldk_tls_cert_path.clone());
 }
 
 /// What the crate's own config check says about these values, before anything is created. It
@@ -330,6 +344,9 @@ fn load_dashboard_registrations(
                 amount_relative_fee_pct: settings.amount_relative_fee_pct,
                 time_relative_fee_pct: settings.time_relative_fee_pct,
                 data_dir: settings.data_directory,
+                ldk_server_url: None,
+                ldk_api_key_path: None,
+                ldk_tls_cert_path: None,
                 network: None,
             };
             (router_id, dto)
@@ -555,6 +572,9 @@ mod tests {
             amount_relative_fee_pct: 0.0025,
             time_relative_fee_pct: 0.0001,
             data_dir: Some("/tmp/maker-one".to_string()),
+            ldk_server_url: None,
+            ldk_api_key_path: None,
+            ldk_tls_cert_path: None,
             network: None,
         }
     }

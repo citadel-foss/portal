@@ -1,10 +1,11 @@
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { getRecoveryStatus, listSwapReports } from "../../api/commands";
 import type { SwapReportSummary, SwapStatus } from "../../api/types";
 import { BackButton, Card, Identifier, SatsAmount, StatStrip, StatusChip } from "../../components/ui/display";
 import { SegmentedToggle, SortToggle } from "../../components/ui/inputs";
+import { PreviewNotice, usePreviewLightningReports } from "../../lib/lightning-preview";
 import {
   formatBlockWait,
   formatDuration,
@@ -14,6 +15,7 @@ import {
 import { useToastStore } from "../../store/toast";
 import { swapReportLink } from "../../components/ui/report";
 
+type ReportMode = "onchain" | "lightning";
 type StatusFilter = "all" | "success" | "failed";
 type SortField = "time" | "amount";
 
@@ -36,8 +38,14 @@ const STATUS_TONE: Record<SwapStatus, "success" | "warning" | "danger"> = {
 };
 
 export function SwapReportsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode: ReportMode = searchParams.get("mode") === "lightning" ? "lightning" : "onchain";
+  const setMode = (next: ReportMode) =>
+    setSearchParams(next === "lightning" ? { mode: "lightning" } : {}, { replace: true });
+
   const pushFailure = useToastStore((s) => s.pushFailure);
   const [reports, setReports] = useState<SwapReportSummary[] | null>(null);
+  const lnReports = usePreviewLightningReports((s) => s.reports);
   const [blocksLeft, setBlocksLeft] = useState<number | undefined>(undefined);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortField, setSortField] = useState<SortField>("time");
@@ -89,17 +97,120 @@ export function SwapReportsPage() {
     return { total: all.length, unsuccessful, totalVolume, totalFees };
   }, [reports]);
 
+  const lnSorted = useMemo(() => {
+    const sorted = [...lnReports];
+    const dir = sortDir[sortField] === "asc" ? 1 : -1;
+    if (sortField === "time") sorted.sort((a, b) => (a.completedAt - b.completedAt) * dir);
+    else sorted.sort((a, b) => (a.sentSats - b.sentSats) * dir);
+    return sorted;
+  }, [lnReports, sortField, sortDir]);
+
+  const lnStats = useMemo(() => {
+    const totalVolume = lnReports.reduce((sum, r) => sum + r.sentSats, 0);
+    const totalFees = lnReports.reduce(
+      (sum, r) => sum + r.onchainFeeSats + r.routerFees.reduce((s, f) => s + f.feeSats, 0),
+      0,
+    );
+    return { total: lnReports.length, totalVolume, totalFees };
+  }, [lnReports]);
+
   return (
     <div className="h-full overflow-y-auto px-8 pb-8 pt-2">
-      <div className="flex shrink-0 items-center gap-3 pb-4">
-        <BackButton to="/swap" label="Back to Swap" />
-        <div>
-          <h1 className="font-header text-[26px] font-bold text-foreground">Swap Reports</h1>
-          <p className="mt-1 text-[13.5px] text-muted">History of past swaps for this wallet.</p>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 pb-4">
+        <div className="flex items-center gap-3">
+          <BackButton to="/swap" label="Back to Swap" />
+          <div>
+            <h1 className="font-header text-[26px] font-bold text-foreground">Swap Reports</h1>
+            <p className="mt-1 text-[13.5px] text-muted">History of past swaps for this wallet.</p>
+          </div>
         </div>
+        <SegmentedToggle
+          groupId="reports-mode"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "onchain", label: "On-chain" },
+            { value: "lightning", label: "Lightning" },
+          ]}
+        />
       </div>
 
-      {reports === null ? (
+      {mode === "lightning" ? (
+        <>
+          <div className="mb-4">
+            <PreviewNotice />
+          </div>
+
+          <StatStrip
+            className="shrink-0"
+            items={[
+              { label: "Total reports", value: String(lnStats.total) },
+              { label: "Didn't complete", value: "0", tone: "foreground" },
+              { label: "Total volume", value: <SatsAmount sats={lnStats.totalVolume} />, tone: "primary" },
+              { label: "Total fees", value: <SatsAmount sats={lnStats.totalFees} /> },
+            ]}
+          />
+
+          <Card className="mt-4 flex shrink-0 flex-wrap items-center justify-end gap-3 border-line-strong px-4 py-3">
+            <SortToggle
+              groupId="ln-reports-sort"
+              sortKey={sortField}
+              sortDir={sortDir}
+              onChange={toggleSort}
+              options={[
+                { key: "time", label: "Newest" },
+                { key: "amount", label: "Amount" },
+              ]}
+            />
+          </Card>
+
+          <Card className="mt-4 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
+            <div className="grid grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
+              <span />
+              <span>Swap ID</span>
+              <span>When</span>
+              <span>Duration</span>
+              <span>Amount</span>
+              <span>Routers</span>
+              <span>Fee</span>
+            </div>
+            <div className="flex flex-1 flex-col divide-y divide-line overflow-y-auto">
+              {lnSorted.length === 0 && (
+                <p className="px-4.5 py-8 text-center text-[13px] text-subtle">
+                  No Lightning swap reports yet.
+                </p>
+              )}
+              {lnSorted.map((r) => {
+                const fee = r.onchainFeeSats + r.routerFees.reduce((s, f) => s + f.feeSats, 0);
+                return (
+                  <Link
+                    key={r.swapId}
+                    to={`/swap/reports/lightning/${encodeURIComponent(r.swapId)}`}
+                    className="grid cursor-pointer grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200 hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-primary)_45%,transparent)]"
+                  >
+                    <StatusChip tone="success" shape="tile" className="h-[34px] w-[34px] justify-center px-0">
+                      <Zap size={16} strokeWidth={2} />
+                    </StatusChip>
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted" />
+                      <StatusChip tone="success" className="self-start">Success</StatusChip>
+                    </span>
+                    <span className="font-mono text-[11.5px] text-subtle">
+                      {formatRelativeTime(r.completedAt)}
+                    </span>
+                    <span className="font-mono text-[11.5px] text-subtle">
+                      {formatDuration(r.durationSeconds)}
+                    </span>
+                    <SatsAmount sats={r.sentSats} className="text-[12.5px] font-semibold text-foreground" />
+                    <span className="font-mono text-[12px] text-foreground">{r.routers.length}</span>
+                    <SatsAmount sats={fee} className="text-[12px] text-warning" />
+                  </Link>
+                );
+              })}
+            </div>
+          </Card>
+        </>
+      ) : reports === null ? (
         <div className="grid flex-1 place-items-center gap-2.5 text-center text-[13px] text-subtle">
           <RefreshCw size={28} strokeWidth={1.6} className="animate-spin text-primary" />
           <span>Loading swap reports…</span>

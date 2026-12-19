@@ -3,6 +3,7 @@ pub mod blocklist;
 pub mod chain_backend;
 pub mod logs;
 pub mod maker;
+pub mod maker_lightning;
 pub mod maker_reports;
 pub mod maker_settings;
 pub mod maker_wallet;

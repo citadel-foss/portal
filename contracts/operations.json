@@ -669,6 +669,78 @@
       "note": "Return the existing safe DTO; bound response size and redact internal details."
     },
     {
+      "name": "get_maker_lightning",
+      "executionClass": "read",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Redacted snapshot of the router's Lightning node, balances, channels and in-flight swaps."
+    },
+    {
+      "name": "get_maker_node_address",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "idempotent-key",
+      "note": "Generates a fresh on-chain receive address on the router's Lightning node wallet."
+    },
+    {
+      "name": "fund_maker_node",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Sends on-chain funds from the router wallet to its Lightning node wallet."
+    },
+    {
+      "name": "sweep_maker_node",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Sends on-chain funds from the Lightning node wallet back to the router wallet."
+    },
+    {
+      "name": "open_maker_channel",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Opens a Lightning channel from the router's node wallet; durable behind an idempotency key so a lost response never opens a second channel."
+    },
+    {
+      "name": "close_maker_channel",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Closes a Lightning channel cooperatively or forcefully."
+    },
+    {
+      "name": "create_maker_lightning_invoice",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Creates a BOLT11 invoice on the router's Lightning node."
+    },
+    {
+      "name": "pay_maker_lightning_invoice",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Pays a BOLT11 invoice from the router's Lightning node; durable so it is never paid twice."
+    },
+    {
       "name": "list_makers",
       "executionClass": "read",
       "desktop": true,

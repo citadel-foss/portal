@@ -208,6 +208,10 @@ export type ErrorCode =
   | "BACKEND_ROUTE_CHANGED"
   | "CONTRACTS_BROADCASTED"
   | "UPDATE_FAILED"
+  | "LIGHTNING_NOT_CONFIGURED"
+  | "LIGHTNING_NODE_ERROR"
+  | "LIGHTNING_INVALID_PEER"
+  | "LIGHTNING_INSUFFICIENT_FUNDS"
   | "INVALID_INPUT"
   | "STATE_POISONED"
   | "IO"
@@ -331,6 +335,21 @@ export interface Offer {
   bondTxid: string;
   bondVout: number;
   bondIsSpent: boolean;
+  /** Present only when the router serves Lightning swaps. Mirrors `LightningTermsDto` in core. */
+  lightning?: LightningTerms;
+}
+
+/** Limits are computed from the router's live channels at offer time. */
+export interface LightningTerms {
+  /** On-chain to Lightning. */
+  swapIn: boolean;
+  /** Lightning to on-chain. */
+  swapOut: boolean;
+  baseFee: number;
+  amountRelativeFeePct: number;
+  minSize: number;
+  maxSwapIn: number;
+  maxSwapOut: number;
 }
 
 export interface Router {
@@ -387,8 +406,53 @@ export interface RouterSettings {
   amountRelativeFeePct: number;
   timeRelativeFeePct: number;
   dataDir?: string;
+  ldkServerUrl?: string | null;
+  ldkApiKeyPath?: string | null;
+  ldkTlsCertPath?: string | null;
   /** The chain this router's wallet is on, once Portal has seen it start. */
   network?: string;
+}
+
+export interface RouterChannel {
+  channelId: string;
+  userChannelId: string;
+  counterparty: string;
+  capacity: number;
+  outbound: number;
+  inbound: number;
+  isOutbound: boolean;
+  confirmations: number | null;
+  state: "pending" | "ready" | "closed" | "open_failed" | "unknown";
+  usable: boolean;
+}
+
+export interface RouterLightningSwap {
+  id: string;
+  direction: "in" | "out";
+  phase: string;
+  amount: number;
+  fee: number;
+}
+
+export interface RouterLightningInvoice {
+  invoice: string;
+  paymentHash: string;
+}
+
+export interface RouterLightning {
+  configured: boolean;
+  connected: boolean;
+  node: { nodeId: string; blockHeight: number } | null;
+  balances: {
+    nodeOnchainTotal: number;
+    nodeOnchainSpendable: number;
+    anchorReserve: number;
+    lightningTotal: number;
+  } | null;
+  canSend: number;
+  canReceive: number;
+  channels: RouterChannel[];
+  swaps: RouterLightningSwap[];
 }
 
 /** A wallet's or router's recovery phrase, decrypted for one response. */

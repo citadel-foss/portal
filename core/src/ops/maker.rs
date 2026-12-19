@@ -1581,6 +1581,9 @@ mod tests {
             amount_relative_fee_pct: 0.1,
             time_relative_fee_pct: 0.005,
             data_dir: None,
+            ldk_server_url: None,
+            ldk_api_key_path: None,
+            ldk_tls_cert_path: None,
             restore_selection: None,
             mnemonic: None,
         }

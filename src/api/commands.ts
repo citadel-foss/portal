@@ -16,6 +16,8 @@ import type {
   LogLine,
   Router,
   RouterInitConfig,
+  RouterLightning,
+  RouterLightningInvoice,
   RouterSwapReportDetail,
   RouterSwapReportSummary,
   RouterPortCheck,
@@ -394,6 +396,66 @@ export function syncRouterWallet(routerId: string): Promise<void> {
 
 export function listRouterFidelityBonds(routerId: string): Promise<FidelityBond[]> {
   return invoke("list_maker_fidelity_bonds", { routerId });
+}
+
+export function getRouterLightning(routerId: string): Promise<RouterLightning> {
+  return invoke("get_maker_lightning", { routerId });
+}
+
+export function getRouterNodeAddress(routerId: string): Promise<string> {
+  return invoke("get_maker_node_address", { routerId });
+}
+
+export function fundRouterNode(
+  routerId: string,
+  amountSats: number,
+  feeRate?: number,
+): Promise<string> {
+  return invoke("fund_maker_node", { routerId, amountSats, feeRate });
+}
+
+export function sweepRouterNode(
+  routerId: string,
+  amountSats: number | null,
+  feeRate: number | null,
+): Promise<string> {
+  return invoke("sweep_maker_node", { routerId, amountSats, feeRate });
+}
+
+export function openRouterChannel(
+  routerId: string,
+  peer: string,
+  amountSats: number,
+  pushSats?: number | null,
+  announceChannel?: boolean,
+): Promise<string> {
+  return invoke("open_maker_channel", { routerId, peer, amountSats, pushSats, announceChannel });
+}
+
+export function closeRouterChannel(
+  routerId: string,
+  userChannelId: string,
+  counterparty: string,
+  force: boolean,
+): Promise<void> {
+  return invoke("close_maker_channel", { routerId, userChannelId, counterparty, force });
+}
+
+export function createRouterLightningInvoice(
+  routerId: string,
+  amountSats: number | null,
+  description: string,
+  expirySecs?: number,
+): Promise<RouterLightningInvoice> {
+  return invoke("create_maker_lightning_invoice", { routerId, amountSats, description, expirySecs });
+}
+
+export function payRouterLightningInvoice(
+  routerId: string,
+  invoice: string,
+  amountSats: number | null,
+): Promise<string> {
+  return invoke("pay_maker_lightning_invoice", { routerId, invoice, amountSats });
 }
 
 export function listRouterSwapReports(routerId: string): Promise<RouterSwapReportSummary[]> {

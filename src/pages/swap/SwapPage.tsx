@@ -13,7 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   estimateSwapFunding,
   getBtcPrice,
@@ -66,6 +66,7 @@ import { NowPanel, Vitals } from "./circuit/panels";
 import { useSwapCircuit } from "./circuit/useSwapCircuit";
 import { RecoveryCard, SwapReportsCard } from "./SwapSideCards";
 import { RouteBuilder } from "./RouteBuilder";
+import { LightningRoutedSwap } from "./LightningRoutedSwap";
 import { estimateRouterFee, estimateRouteRouterFees } from "../../lib/market-format";
 import { classifySpendType, formatDuration, formatNumber, formatUnitAmount, type Unit, useUnitAmount } from "../../lib/wallet-format";
 import { RECOVERY_UI_ENABLED } from "../../store/recovery";
@@ -134,8 +135,16 @@ function Elapsed({
   return <>{elapsedLabel(startedAt)}</>;
 }
 
+type SwapMode = "coinswap" | "lightning";
+const SWAP_MODES: { value: SwapMode; label: string }[] = [
+  { value: "coinswap", label: "Coinswap" },
+  { value: "lightning", label: "Lightning swap" },
+];
+
 export function SwapPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const swapMode: SwapMode = searchParams.get("mode") === "lightning" ? "lightning" : "coinswap";
   const pushToast = useToastStore((s) => s.push);
   const walletSyncStatus = useWalletCacheStore((s) => s.syncStatus);
   const walletSyncError = useWalletCacheStore((s) => s.syncError);
@@ -1226,18 +1235,39 @@ export function SwapPage() {
     );
   }
 
+  const swapHeader = (
+    <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 pb-4">
+      <div>
+        <h1 className="font-header text-[26px] font-bold text-foreground">
+          Initiate Swap
+        </h1>
+        <p className="mt-1 text-[13.5px] text-muted">
+          {swapMode === "coinswap"
+            ? "Route a private Bitcoin swap through multiple routers over Tor."
+            : "Swap on-chain Bitcoin privately through two routers over Lightning."}
+        </p>
+      </div>
+      <SegmentedToggle
+        groupId="swap-mode"
+        value={swapMode}
+        onChange={(next) => setSearchParams(next === "coinswap" ? {} : { mode: next }, { replace: true })}
+        options={SWAP_MODES}
+      />
+    </div>
+  );
+
+  if (swapMode === "lightning") {
+    return (
+      <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
+        {swapHeader}
+        <LightningRoutedSwap />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
-      <div className="flex shrink-0 items-start justify-between gap-3 pb-4">
-        <div>
-          <h1 className="font-header text-[26px] font-bold text-foreground">
-            Initiate Swap
-          </h1>
-          <p className="mt-1 text-[13.5px] text-muted">
-            Route a private Bitcoin swap through multiple routers over Tor.
-          </p>
-        </div>
-      </div>
+      {swapHeader}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card className="flex flex-col gap-5 border-line-strong p-6">

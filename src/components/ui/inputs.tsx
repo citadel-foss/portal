@@ -496,6 +496,7 @@ export function SegmentedToggle<T extends string>({
   onChange,
   options,
   subdued = false,
+  compact = false,
 }: {
   groupId: string;
   value: T;
@@ -508,10 +509,11 @@ export function SegmentedToggle<T extends string>({
     suffix?: ReactNode;
   }[];
   subdued?: boolean;
+  compact?: boolean;
 }) {
   // No track fill: the page shows straight through, and only the active option is painted.
   return (
-    <div className="inline-flex items-center gap-1 rounded-full p-1">
+    <div className={`inline-flex items-center rounded-full ${compact ? "gap-0.5 p-0.5" : "gap-1 p-1"}`}>
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -519,7 +521,9 @@ export function SegmentedToggle<T extends string>({
           disabled={opt.disabled}
           onClick={() => onChange(opt.value)}
           title={opt.title}
-          className={`relative flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-full px-3.5 text-[11.5px] font-medium outline-none transition-colors focus-visible:shadow-ring active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`relative flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-full font-medium outline-none transition-colors focus-visible:shadow-ring active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40 ${
+            compact ? "px-2 text-[11px]" : "px-2 text-[11.5px] sm:px-3.5"
+          } ${
             value === opt.value
               ? "text-primary"
               : "text-muted hover:text-foreground"
@@ -547,18 +551,21 @@ export function SortToggle<T extends string>({
   sortDir,
   onChange,
   options,
+  compact = false,
 }: {
   groupId: string;
   sortKey: T;
   sortDir: Record<T, "asc" | "desc">;
   onChange: (key: T) => void;
   options: { key: T; label: string }[];
+  compact?: boolean;
 }) {
   return (
     <SegmentedToggle
       groupId={groupId}
       value={sortKey}
       onChange={onChange}
+      compact={compact}
       options={options.map((opt) => ({
         value: opt.key,
         label: opt.label,

@@ -15,6 +15,7 @@ import { RouterSwapReportPage } from "./pages/router/RouterSwapReportPage";
 import { MarketPage } from "./pages/market/MarketPage";
 import { SendPage } from "./pages/send/SendPage";
 import { SetupPage } from "./pages/setup/SetupPage";
+import { LightningSwapReportPage } from "./pages/swap/LightningSwapReportPage";
 import { RecoveriesPage } from "./pages/swap/RecoveriesPage";
 import { RecoveryPage } from "./pages/swap/RecoveryPage";
 import { SwapPage } from "./pages/swap/SwapPage";
@@ -80,6 +81,7 @@ function RequireWallet() {
   // unlock of one never confirmed, a reload.
   return (
     <RecoveryPhraseGate
+      key={`${dataDir}:${walletName}`}
       saved={recoveryPhraseSaved}
       reveal={reveal}
       confirm={confirm}
@@ -229,6 +231,10 @@ function App() {
                     element={<RecoveryPage />}
                   />
                   <Route path="/swap/reports" element={<SwapReportsPage />} />
+                  <Route
+                    path="/swap/reports/lightning/:swapId"
+                    element={<LightningSwapReportPage />}
+                  />
                   <Route
                     path="/swap/reports/:swapId"
                     element={<SwapReportPage />}

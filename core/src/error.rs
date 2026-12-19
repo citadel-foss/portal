@@ -65,6 +65,11 @@ pub enum ErrorCode {
     BackendRouteChanged,
     /// The in-app update could not be downloaded, verified or put in place.
     UpdateFailed,
+    // lightning
+    LightningNotConfigured,
+    LightningNodeError,
+    LightningInvalidPeer,
+    LightningInsufficientFunds,
     // infrastructure
     StatePoisoned,
     Io,
@@ -104,7 +109,8 @@ impl ErrorCode {
             Self::SwapInProgress
             | Self::RouterBusy
             | Self::SensitiveOperationInProgress
-            | Self::RpcUnreachable => ErrorClass::Transient,
+            | Self::RpcUnreachable
+            | Self::LightningNodeError => ErrorClass::Transient,
 
             Self::WalletWrongPassword
             | Self::RpcAuthFailed
@@ -129,7 +135,10 @@ impl ErrorCode {
             | Self::RouterAlreadyRunning
             | Self::RouterNotRunning
             | Self::ReportNotFound
-            | Self::UpdateFailed => ErrorClass::NeedsInput,
+            | Self::UpdateFailed
+            | Self::LightningNotConfigured
+            | Self::LightningInvalidPeer
+            | Self::LightningInsufficientFunds => ErrorClass::NeedsInput,
 
             // Funds are already committed to contracts; recovery owns them from here.
             Self::ContractsBroadcasted => ErrorClass::UnsafeToRetry,

@@ -10,7 +10,7 @@ use openswap::taker::offers::{MakerAddress, MakerOfferCandidate, MakerState, Off
 
 use crate::error::{AppError, ErrorCode};
 use crate::state::{try_lock_taker, TakerInstance};
-use crate::types::{MakerDto, OfferBookView, OfferDto};
+use crate::types::{LightningTermsDto, MakerDto, OfferBookView, OfferDto};
 
 /// A router's self-chosen name with the invisible formatting characters taken out. The crate
 /// only refuses control characters, which leaves direction overrides and zero-width characters
@@ -58,6 +58,15 @@ fn to_maker_dto(m: MakerOfferCandidate) -> MakerDto {
             bond_txid: outpoint.txid.to_string(),
             bond_vout: outpoint.vout,
             bond_is_spent: bond.is_spent(),
+            lightning: o.lightning.map(|ln| LightningTermsDto {
+                swap_in: ln.swap_in,
+                swap_out: ln.swap_out,
+                base_fee: ln.base_fee,
+                amount_relative_fee_pct: ln.amount_relative_fee_pct,
+                min_size: ln.min_size,
+                max_swap_in: ln.max_swap_in,
+                max_swap_out: ln.max_swap_out,
+            }),
         }
     });
     MakerDto {

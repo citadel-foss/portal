@@ -94,6 +94,8 @@ import { useToastStore } from "../../store/toast";
 import { LogPanel } from "../../components/app/LogPanel";
 import { BlocklistCard } from "../../components/app/BlocklistCard";
 import { FaucetButton } from "../../components/app/FaucetButton";
+import { RouterLightningPanel } from "./RouterLightningPanel";
+import { RouterLightningTx } from "./RouterLightningTx";
 import { routerNameError } from "./router-defaults";
 import { formatTimestamp } from "../../components/ui/report";
 import { useHeaderActionsStore } from "../../store/header-actions";
@@ -103,10 +105,11 @@ import {
   useRouterWalletSnapshot,
 } from "../../store/router-wallet-cache";
 
-type Tab = "overview" | "wallet" | "logs" | "settings";
+type Tab = "overview" | "wallet" | "lightning" | "logs" | "settings";
 const TAB_OPTIONS: { value: Tab; label: string }[] = [
   { value: "overview", label: "Overview" },
   { value: "wallet", label: "Tx" },
+  { value: "lightning", label: "Lightning" },
   { value: "logs", label: "Logs" },
   { value: "settings", label: "Settings" },
 ];
@@ -568,11 +571,14 @@ const addressRequests = new Set<string>();
 function WalletPanel({
   routerId,
   running,
+  onOpenSettings,
 }: {
   routerId: string;
   running: boolean;
+  onOpenSettings: () => void;
 }) {
   const { utxos, transactions, addresses } = useRouterWalletSnapshot(routerId);
+  const [txMode, setTxMode] = useState<"onchain" | "lightning">("onchain");
   const [addressesOpen, setAddressesOpen] = useState(false);
   const [walletAddresses, setWalletAddresses] = useState<WalletAddress[] | null>(null);
   const [addressType, setAddressType] = useState<AddressType>("p2tr");
@@ -657,7 +663,22 @@ function WalletPanel({
     // Fills the height the workspace hands it: Send/Receive keep their size and the two lists
     // share the rest, each scrolling inside its own card instead of the page scrolling.
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="grid flex-none grid-cols-2 gap-4 max-[900px]:grid-cols-1">
+      <div className="flex flex-none items-center justify-end">
+        <SegmentedToggle
+          groupId="router-tx-mode"
+          value={txMode}
+          onChange={setTxMode}
+          options={[
+            { value: "onchain", label: "On-chain" },
+            { value: "lightning", label: "Lightning" },
+          ]}
+        />
+      </div>
+      {txMode === "lightning" ? (
+        <RouterLightningTx routerId={routerId} onOpenSettings={onOpenSettings} />
+      ) : (
+        <>
+          <div className="grid flex-none grid-cols-2 gap-4 max-[900px]:grid-cols-1">
       <RouterSendPanel routerId={routerId} utxos={utxos} onSent={load} />
       <Card className="border-line-strong p-5">
         <div className="flex items-center justify-between gap-4">
@@ -830,6 +851,8 @@ function WalletPanel({
         </div>
       </Card>
       </div>
+        </>
+      )}
     </div>
   );
 }
@@ -853,7 +876,12 @@ const EDITABLE_SETTING_KEYS = [
   "fidelityFeerate",
 ] as const;
 type EditableSettingKey = (typeof EDITABLE_SETTING_KEYS)[number];
-type SettingsForm = Record<EditableSettingKey, string> & { name: string };
+type SettingsForm = Record<EditableSettingKey, string> & {
+  name: string;
+  ldkServerUrl: string;
+  ldkApiKeyPath: string;
+  ldkTlsCertPath: string;
+};
 
 function settingsToForm(settings: RouterSettings): SettingsForm {
   return {
@@ -861,6 +889,9 @@ function settingsToForm(settings: RouterSettings): SettingsForm {
       EDITABLE_SETTING_KEYS.map((key) => [key, String(settings[key])]),
     ) as Record<EditableSettingKey, string>),
     name: settings.name,
+    ldkServerUrl: settings.ldkServerUrl ?? "",
+    ldkApiKeyPath: settings.ldkApiKeyPath ?? "",
+    ldkTlsCertPath: settings.ldkTlsCertPath ?? "",
   };
 }
 
@@ -900,7 +931,18 @@ function parseSettingsForm(
     return "Fidelity fee rate must be at least 1 sat/vB.";
   const nameError = routerNameError(form.name);
   if (nameError) return `Public name: ${nameError}`;
-  return { ...settings, ...values, name: form.name.trim() };
+  const opt = (v: string) => {
+    const trimmed = v.trim();
+    return trimmed ? trimmed : null;
+  };
+  return {
+    ...settings,
+    ...values,
+    name: form.name.trim(),
+    ldkServerUrl: opt(form.ldkServerUrl),
+    ldkApiKeyPath: opt(form.ldkApiKeyPath),
+    ldkTlsCertPath: opt(form.ldkTlsCertPath),
+  };
 }
 
 function SettingsPanel({
@@ -978,6 +1020,9 @@ function SettingsPanel({
   const error = typeof parsed === "string" ? parsed : crateError;
   const dirty =
     form.name !== settings.name ||
+    form.ldkServerUrl !== (settings.ldkServerUrl ?? "") ||
+    form.ldkApiKeyPath !== (settings.ldkApiKeyPath ?? "") ||
+    form.ldkTlsCertPath !== (settings.ldkTlsCertPath ?? "") ||
     EDITABLE_SETTING_KEYS.some((key) => form[key] !== String(settings[key]));
   const row = (
     key: EditableSettingKey,
@@ -1219,6 +1264,37 @@ function SettingsPanel({
           </div>
         </SettingsSection>
       </div>
+      <SettingsSection
+        title="Lightning node"
+        subtitle="Connect this router to a running Lightning node (takes effect at the next router start)"
+      >
+        <div className="col-span-2 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <TextField
+            label="Server address"
+            placeholder="127.0.0.1:3536"
+            value={form.ldkServerUrl}
+            disabled={transitioning || saving}
+            onChange={(e) => setForm((current) => ({ ...current, ldkServerUrl: e.target.value }))}
+            hint="host:port with no scheme"
+          />
+          <TextField
+            label="API key file"
+            placeholder="/path/to/api_key"
+            value={form.ldkApiKeyPath}
+            disabled={transitioning || saving}
+            onChange={(e) => setForm((current) => ({ ...current, ldkApiKeyPath: e.target.value }))}
+            hint="Path to the node's API key file"
+          />
+          <TextField
+            label="TLS certificate file (optional)"
+            placeholder="/path/to/tls.crt"
+            value={form.ldkTlsCertPath}
+            disabled={transitioning || saving}
+            onChange={(e) => setForm((current) => ({ ...current, ldkTlsCertPath: e.target.value }))}
+            hint="Self-signed cert from the node data dir"
+          />
+        </div>
+      </SettingsSection>
       <Card className="border-line-strong p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -1649,7 +1725,20 @@ export function RouterWorkspacePage() {
               </Card>
             </div>
           )}
-          {tab === "wallet" && <WalletPanel routerId={id} running={running} />}
+          {tab === "wallet" && (
+            <WalletPanel
+              routerId={id}
+              running={running}
+              onOpenSettings={() => setSearchParams({ tab: "settings" })}
+            />
+          )}
+          {tab === "lightning" && (
+            <RouterLightningPanel
+              routerId={id}
+              running={running}
+              onOpenSettings={() => setSearchParams({ tab: "settings" })}
+            />
+          )}
           {tab === "logs" && <LogsPanel routerId={id} />}
           {tab === "settings" && (
             <SettingsPanel

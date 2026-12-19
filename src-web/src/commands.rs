@@ -397,6 +397,17 @@ pub static OPERATIONS: &[Operation] = &[
             encode(&ops::maker_wallet::get_maker_balances(&ctx.rt, body.router_id).await?)
         })
     }),
+    op("get_maker_lightning", false, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+            }
+            let body: Args = parse(args)?;
+            encode(&ops::maker_lightning::get_maker_lightning(&ctx.rt, body.router_id).await?)
+        })
+    }),
     op("get_maker_info", false, |ctx, args| {
         let _ = (&ctx, &args);
         Box::pin(async move {
@@ -1054,6 +1065,151 @@ pub static DURABLE: &[Operation] = &[
                     body.amount_sats,
                     body.fee_rate,
                     body.outpoints,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("get_maker_node_address", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+            }
+            let body: Args = parse(args)?;
+            encode(&ops::maker_lightning::get_maker_node_address(&ctx.rt, body.router_id).await?)
+        })
+    }),
+    op("fund_maker_node", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                amount_sats: u64,
+                fee_rate: Option<f64>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::fund_maker_node(
+                    &ctx.rt,
+                    body.router_id,
+                    body.amount_sats,
+                    body.fee_rate,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("sweep_maker_node", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                amount_sats: Option<u64>,
+                fee_rate: Option<u64>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::sweep_maker_node(
+                    &ctx.rt,
+                    body.router_id,
+                    body.amount_sats,
+                    body.fee_rate,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("open_maker_channel", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                peer: String,
+                amount_sats: u64,
+                push_sats: Option<u64>,
+                announce_channel: Option<bool>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::open_maker_channel(
+                    &ctx.rt,
+                    body.router_id,
+                    body.peer,
+                    body.amount_sats,
+                    body.push_sats,
+                    body.announce_channel,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("close_maker_channel", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                user_channel_id: String,
+                counterparty: String,
+                force: bool,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::close_maker_channel(
+                    &ctx.rt,
+                    body.router_id,
+                    body.user_channel_id,
+                    body.counterparty,
+                    body.force,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("create_maker_lightning_invoice", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                amount_sats: Option<u64>,
+                description: String,
+                expiry_secs: Option<u32>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::create_maker_lightning_invoice(
+                    &ctx.rt,
+                    body.router_id,
+                    body.amount_sats,
+                    body.description,
+                    body.expiry_secs,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("pay_maker_lightning_invoice", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                invoice: String,
+                amount_sats: Option<u64>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::pay_maker_lightning_invoice(
+                    &ctx.rt,
+                    body.router_id,
+                    body.invoice,
+                    body.amount_sats,
                 )
                 .await?,
             )
