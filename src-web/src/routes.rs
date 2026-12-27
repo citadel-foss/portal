@@ -436,10 +436,7 @@ async fn durable(
     // router cannot double-spend another's. Routers are shared across sessions, so their
     // operations are keyed by router, not by the caller's wallet: a session ending must not hide
     // the outcome of a payment the router may still make.
-    let router_id = if ROUTER_SPENDS.contains(&name)
-        || ROUTER_RUN_OPS.contains(&name)
-        || name == "create_maker_lightning_invoice"
-    {
+    let router_id = if ROUTER_SPENDS.contains(&name) || ROUTER_RUN_OPS.contains(&name) {
         let router_id = args
             .get("routerId")
             .and_then(Value::as_str)
@@ -453,11 +450,14 @@ async fn durable(
     } else {
         None
     };
+    let wallet = router_id
+        .is_none()
+        .then(|| state.runtime.wallet_of(&caller.session));
     let wallet_id = match &router_id {
         Some(router_id) => Some(portal_core::operations::router_owner(router_id)),
-        None => state
-            .runtime
-            .wallet_of(&caller.session)
+        None => wallet
+            .clone()
+            .flatten()
             .map(|dir| dir.display().to_string()),
     };
     // The run the request was made against: a stop and restart in between, maybe with new node
@@ -479,6 +479,7 @@ async fn durable(
         portal_core::operations::Admission::Accepted(record) => {
             let mut ctx = state.ctx(caller);
             ctx.run = run;
+            ctx.wallet = wallet;
             let journal = state.journal.clone();
             let run = operation.run;
             let id = record.operation_id.clone();
@@ -526,8 +527,10 @@ const ROUTER_SPENDS: [&str; 4] = [
 
 /// Router operations, beyond its spends, that must act only on the run they were accepted
 /// against.
-const ROUTER_RUN_OPS: [&str; 4] = [
+const ROUTER_RUN_OPS: [&str; 6] = [
     "close_maker_channel",
+    "create_maker_lightning_invoice",
+    "get_maker_node_address",
     "pay_maker_lightning_invoice",
     "recover_maker_lightning_swaps",
     "stop_maker",
@@ -671,6 +674,23 @@ mod tests {
     fn a_restarted_router_refuses_every_run_bound_operation_definitely() {
         for name in super::ROUTER_SPENDS.iter().chain(super::ROUTER_RUN_OPS.iter()) {
             assert!(definite_failure(name, ErrorCode::RouterNotRunning), "{name}");
+        }
+    }
+
+    /// `Ctx::taker` refuses with this when the session switched wallets after admission.
+    #[test]
+    fn a_switched_wallet_refuses_every_wallet_operation_definitely() {
+        for name in [
+            "get_new_address",
+            "prepare_swap",
+            "recover_swap",
+            "remove_maker",
+            "send_to_address",
+            "start_lightning_routed_swap",
+            "recover_lightning_swaps",
+            "start_swap",
+        ] {
+            assert!(definite_failure(name, ErrorCode::NotInitialized), "{name}");
         }
     }
 

@@ -4,6 +4,7 @@ import { useWalletCacheStore } from "../store/wallet-cache";
 
 let hydrateSeq = 0;
 let publishedSeq = 0;
+let publishedBalanceSeq = 0;
 let refreshInFlight: Promise<void> | null = null;
 
 /** Read the encrypted wallet file's persisted UTXO snapshot; no network I/O. */
@@ -12,10 +13,17 @@ export function hydrateWalletCache(): Promise<void> {
   // before a sync or a swap must not land after, and overwrite, one taken since. A newer read
   // that fails does not hold back an older good one.
   const seq = ++hydrateSeq;
-  return Promise.all([getWalletInfo(), getBalances(), listUtxos()]).then(([info, balances, utxos]) => {
+  // Published on its own: the UTXO list can wait on the chain backend to label addresses, and the
+  // balance must not wait with it.
+  const balances = getBalances().then((next) => {
+    if (seq <= publishedBalanceSeq) return;
+    publishedBalanceSeq = seq;
+    useWalletCacheStore.getState().setBalances(next);
+  });
+  return Promise.all([getWalletInfo(), listUtxos(), balances]).then(([info, utxos]) => {
     if (seq <= publishedSeq) return;
     publishedSeq = seq;
-    useWalletCacheStore.getState().setStoredData({ info, balances, utxos });
+    useWalletCacheStore.getState().setStoredData({ info, utxos });
   });
 }
 

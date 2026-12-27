@@ -81,7 +81,8 @@ export function WalletPage() {
     historyStatus === "loading" || historyStatus === "idle" || refreshing;
   // A process-local snapshot can paint immediately. On a fresh process, only
   // wait for the persisted wallet data read, never for Electrum synchronization.
-  const [initialLoading, setInitialLoading] = useState(() => useWalletCacheStore.getState().balances === null);
+  // Keyed on `info`, not `balances`: the balance publishes ahead of the rest of a read.
+  const [initialLoading, setInitialLoading] = useState(() => useWalletCacheStore.getState().info === null);
   const [initialError, setInitialError] = useState<string | null>(null);
 
   const [utxoFilter, setUtxoFilter] = useState<UtxoFilter>("all");
@@ -98,7 +99,7 @@ export function WalletPage() {
   // Hydrate the encrypted wallet file's last saved UTXO snapshot first. Once it
   // is visible, refresh it from Electrum without blocking the wallet screen.
   useEffect(() => {
-    if (useWalletCacheStore.getState().balances !== null) {
+    if (useWalletCacheStore.getState().info !== null) {
       void refresh();
       return;
     }
@@ -247,7 +248,9 @@ export function WalletPage() {
     );
   }
 
-  if (initialError || balances === null || info === null) {
+  // Only while there is nothing to show: another read (start-up's) may have published since
+  // this page's own read failed.
+  if (balances === null || info === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
         <span className="font-header text-[13px] uppercase tracking-widest text-danger">Wallet data unavailable</span>

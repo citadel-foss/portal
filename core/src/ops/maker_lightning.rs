@@ -290,8 +290,9 @@ impl From<PaymentOutcome> for LightningPaymentStatus {
 pub async fn get_maker_node_address(
     state: &Arc<AppState>,
     router_id: String,
+    run: Option<&MakerRun>,
 ) -> Result<String, AppError> {
-    let (server, _) = running_server(state, &router_id, None)?;
+    let (server, _) = running_server(state, &router_id, run)?;
     let ln = lightning_backend(&server)?;
     tokio::task::spawn_blocking(move || {
         ln.new_onchain_address()
@@ -524,6 +525,7 @@ pub async fn close_maker_channel(
 pub async fn create_maker_lightning_invoice(
     state: &Arc<AppState>,
     router_id: String,
+    run: Option<&MakerRun>,
     amount_sats: Option<u64>,
     description: String,
     expiry_secs: Option<u32>,
@@ -541,7 +543,7 @@ pub async fn create_maker_lightning_invoice(
             })
         })
         .transpose()?;
-    let (server, _) = running_server(state, &router_id, None)?;
+    let (server, _) = running_server(state, &router_id, run)?;
     let ln = lightning_backend(&server)?;
     tokio::task::spawn_blocking(move || -> Result<RouterLightningInvoiceDto, AppError> {
         let created = ln

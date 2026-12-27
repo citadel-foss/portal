@@ -6,6 +6,7 @@
 //! does not list.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -25,11 +26,26 @@ pub struct Ctx {
     pub session: SessionId,
     /// The router run a durable router operation was accepted against; it must act on no other.
     pub run: Option<MakerRun>,
+    /// For a durable operation, the wallet the session was bound to when it was accepted (none
+    /// if unbound): the record is owned by that wallet, so a switch before the worker runs must
+    /// not let the operation act on the new one.
+    pub wallet: Option<Option<PathBuf>>,
 }
 
 impl Ctx {
     fn taker(&self) -> Result<Arc<TakerInstance>, AppError> {
-        self.rt.taker_for(&self.session)
+        let taker = self.rt.taker_for(&self.session)?;
+        if self
+            .wallet
+            .as_ref()
+            .is_some_and(|wallet| wallet.as_deref() != Some(taker.data_dir.as_path()))
+        {
+            return Err(AppError::new(
+                ErrorCode::NotInitialized,
+                "The wallet changed after this was requested. Nothing was done. Try again.",
+            ));
+        }
+        Ok(taker)
     }
 }
 
@@ -1132,7 +1148,14 @@ pub static DURABLE: &[Operation] = &[
                 router_id: String,
             }
             let body: Args = parse(args)?;
-            encode(&ops::maker_lightning::get_maker_node_address(&ctx.rt, body.router_id).await?)
+            encode(
+                &ops::maker_lightning::get_maker_node_address(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                )
+                .await?,
+            )
         })
     }),
     op("fund_maker_node", true, |ctx, args| {
@@ -1244,6 +1267,7 @@ pub static DURABLE: &[Operation] = &[
                 &ops::maker_lightning::create_maker_lightning_invoice(
                     &ctx.rt,
                     body.router_id,
+                    ctx.run.as_ref(),
                     body.amount_sats,
                     body.description,
                     body.expiry_secs,

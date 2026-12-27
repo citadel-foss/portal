@@ -44,7 +44,7 @@ pub async fn get_maker_node_address(
     router_id: String,
 ) -> Result<String, AppError> {
     crate::native::ensure_main_window(&window)?;
-    maker_lightning::get_maker_node_address(&state, router_id).await
+    maker_lightning::get_maker_node_address(&state, router_id, None).await
 }
 
 #[tauri::command]
@@ -128,6 +128,7 @@ pub async fn create_maker_lightning_invoice(
     maker_lightning::create_maker_lightning_invoice(
         &state,
         router_id,
+        None,
         amount_sats,
         description,
         expiry_secs,

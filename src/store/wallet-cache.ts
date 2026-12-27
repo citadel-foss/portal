@@ -60,7 +60,8 @@ interface WalletCacheState {
   setHistoryLoading: () => void;
   setHistoryData: (transactions: TxSummary[]) => void;
   setHistoryError: (message: string) => void;
-  setStoredData: (data: { info: WalletInfo; balances: Balances; utxos: UtxoEntry[] }) => void;
+  setStoredData: (data: { info: WalletInfo; utxos: UtxoEntry[] }) => void;
+  setBalances: (balances: Balances) => void;
   reset: () => void;
 }
 
@@ -117,6 +118,7 @@ export const useWalletCacheStore = create<WalletCacheState>((set) => ({
   // Wallet balances and UTXOs are backed by the encrypted wallet file. Transaction
   // history is rebuilt from the chain backend and has a separate loading state.
   setStoredData: (data) => set(data),
+  setBalances: (balances) => set({ balances }),
   reset: () => set({
     info: null,
     balances: null,

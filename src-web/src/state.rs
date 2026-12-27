@@ -55,6 +55,7 @@ impl WebState {
             rt: self.runtime.clone(),
             session: caller.session.clone(),
             run: None,
+            wallet: None,
         }
     }
 
