@@ -37,17 +37,18 @@ type ChannelFilter = "all" | "ready" | "pending";
 
 const short = (value: string) => (value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-8)}` : value);
 
-function ChannelState({ channel }: { channel: RouterChannel }) {
+function ChannelState({ channel, stale }: { channel: RouterChannel; stale: boolean }) {
+  if (stale) return <StatusChip tone="subtle">Unknown</StatusChip>;
   if (channel.state === "ready" && !channel.usable) return <StatusChip tone="warning">Offline</StatusChip>;
   if (channel.state === "ready") return <StatusChip tone="success">Ready</StatusChip>;
   if (channel.state === "closed") return <StatusChip tone="subtle">Closed</StatusChip>;
-  if (channel.state === "closing") return <StatusChip tone="warning">Closing</StatusChip>;
   if (channel.state === "open_failed") return <StatusChip tone="danger">Failed</StatusChip>;
   const conf = channel.confirmations !== null ? ` · ${channel.confirmations} ${channel.confirmations === 1 ? "confirmation" : "confirmations"}` : "";
   return <StatusChip tone="warning">Pending{conf}</StatusChip>;
 }
 
-function channelDotClass(channel: RouterChannel): string {
+function channelDotClass(channel: RouterChannel, stale: boolean): string {
+  if (stale) return "bg-subtle";
   if (channel.state === "ready" && channel.usable) {
     return "bg-success shadow-[0_0_10px_color-mix(in_oklab,var(--color-success)_50%,transparent)]";
   }
@@ -60,9 +61,12 @@ function channelDotClass(channel: RouterChannel): string {
 
 function ChannelCard({
   channel,
+  stale,
   onClose,
 }: {
   channel: RouterChannel;
+  /** The node stopped answering, so the state shown is only the last one it reported. */
+  stale: boolean;
   onClose: () => void;
 }) {
   const alias = KNOWN_PEERS.find((p) => p.uri.startsWith(`${channel.counterparty}@`))?.alias;
@@ -77,7 +81,7 @@ function ChannelCard({
     <article className="lift flex flex-col rounded-card border border-line-strong bg-surface-raised/55 p-5 transition-colors hover:border-primary/35">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${channelDotClass(channel)}`} />
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${channelDotClass(channel, stale)}`} />
           <div className="min-w-0">
             <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-subtle">
               Peer node
@@ -102,7 +106,7 @@ function ChannelCard({
           </div>
         </div>
         <div className="shrink-0">
-          <ChannelState channel={channel} />
+          <ChannelState channel={channel} stale={stale} />
         </div>
       </div>
 
@@ -149,11 +153,7 @@ function ChannelCard({
         </div>
         <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10.5px] text-subtle">
           <span>
-            {pending
-              ? "Waiting for confirmations"
-              : channel.state === "closing"
-                ? "Closing. Funds return to the Lightning node wallet once pending payments finish and the close confirms."
-                : `${sendPct}% spendable`}
+            {pending ? "Waiting for confirmations" : `${sendPct}% spendable`}
           </span>
           <span>{channel.isOutbound ? "Opened by you" : "Opened by peer"}</span>
         </div>
@@ -805,6 +805,8 @@ export function RouterLightningPanel({
   const totalLiquidity = data.canSend + data.canReceive;
   const outboundShare = totalLiquidity > 0 ? Math.round((data.canSend / totalLiquidity) * 100) : 0;
   const readyChannels = channelCounts.ready;
+  // A warning here means the node stopped answering, whatever the last load returned.
+  const stale = Boolean(warning || error);
 
   return (
     <div className="flex flex-col gap-5">
@@ -919,8 +921,8 @@ export function RouterLightningPanel({
             </span>
           </div>
           <div className="mt-3 flex items-center justify-between gap-2">
-            <StatusChip tone="success">Block {formatNumber(data.node.blockHeight)}</StatusChip>
-            <span className="font-mono text-[11px] text-subtle">Synced</span>
+            <StatusChip tone={stale ? "subtle" : "success"}>Block {formatNumber(data.node.blockHeight)}</StatusChip>
+            <span className="font-mono text-[11px] text-subtle">{stale ? "Last known" : "Synced"}</span>
           </div>
         </Card>
 
@@ -949,7 +951,9 @@ export function RouterLightningPanel({
             </div>
           </div>
           <p className="mt-2.5 text-[11.5px] text-muted">
-            {readyChannels} ready of {channels.length} {channels.length === 1 ? "channel" : "channels"}
+            {stale
+              ? "Channel states unknown until the node answers"
+              : `${readyChannels} ready of ${channels.length} ${channels.length === 1 ? "channel" : "channels"}`}
           </p>
         </Card>
 
@@ -1025,7 +1029,7 @@ export function RouterLightningPanel({
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {visibleChannels.map((ch) => (
-              <ChannelCard key={ch.userChannelId} channel={ch} onClose={() => setClosing(ch)} />
+              <ChannelCard key={ch.userChannelId} channel={ch} stale={stale} onClose={() => setClosing(ch)} />
             ))}
           </div>
         )}

@@ -598,17 +598,24 @@ function RouterSendPanel({
 // from the last one must still block a duplicate, or the backend derives two addresses for one.
 const addressRequests = new Set<string>();
 
+type TxMode = "onchain" | "lightning";
+
 function WalletPanel({
   routerId,
   running,
+  txMode,
+  onTxModeChange,
+  lightningWarning,
   onOpenSettings,
 }: {
   routerId: string;
   running: boolean;
+  txMode: TxMode;
+  onTxModeChange: (mode: TxMode) => void;
+  lightningWarning?: string;
   onOpenSettings: () => void;
 }) {
   const { utxos, transactions, addresses } = useRouterWalletSnapshot(routerId);
-  const [txMode, setTxMode] = useState<"onchain" | "lightning">("onchain");
   const [addressesOpen, setAddressesOpen] = useState(false);
   const [walletAddresses, setWalletAddresses] = useState<WalletAddress[] | null>(null);
   const [addressType, setAddressType] = useState<AddressType>("p2tr");
@@ -697,7 +704,7 @@ function WalletPanel({
         <SegmentedToggle
           groupId="router-tx-mode"
           value={txMode}
-          onChange={setTxMode}
+          onChange={onTxModeChange}
           options={[
             { value: "onchain", label: "On-chain" },
             { value: "lightning", label: "Lightning" },
@@ -705,7 +712,12 @@ function WalletPanel({
         />
       </div>
       {txMode === "lightning" ? (
-        <RouterLightningTx key={routerId} routerId={routerId} onOpenSettings={onOpenSettings} />
+        <RouterLightningTx
+          key={routerId}
+          routerId={routerId}
+          warning={lightningWarning}
+          onOpenSettings={onOpenSettings}
+        />
       ) : (
         <>
           <div className="grid flex-none grid-cols-2 gap-4 max-[900px]:grid-cols-1">
@@ -1552,6 +1564,9 @@ export function RouterWorkspacePage() {
   const [showStart, setShowStart] = useState(false);
   const [walletPassword, setWalletPassword] = useState("");
   const [startError, setStartError] = useState<string | undefined>();
+  // Here rather than in `WalletPanel`: the header hides its Lightning warning while this shows
+  // the Lightning panel, which repeats it.
+  const [txMode, setTxMode] = useState<TxMode>("onchain");
   const load = useCallback(async () => {
     const [nextStatus, nextSettings, nextInfo] = await Promise.all([
       getRouterStatus(id),
@@ -1719,7 +1734,7 @@ export function RouterWorkspacePage() {
             )}
           </div>
         </header>
-        {status.lightningWarning && tab !== "lightning" && (
+        {status.lightningWarning && tab !== "lightning" && !(tab === "wallet" && running && txMode === "lightning") && (
           <Notice tone="warning" className="mt-4">{status.lightningWarning}</Notice>
         )}
         <RouterUnresolvedPayments routerId={id} />
@@ -1791,6 +1806,9 @@ export function RouterWorkspacePage() {
             <WalletPanel
               routerId={id}
               running={running}
+              txMode={txMode}
+              onTxModeChange={setTxMode}
+              lightningWarning={status.lightningWarning}
               onOpenSettings={() => setSearchParams({ tab: "settings" })}
             />
           )}

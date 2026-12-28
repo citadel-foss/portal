@@ -26,9 +26,12 @@ const LABEL = "font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle";
 
 export function RouterLightningTx({
   routerId,
+  warning,
   onOpenSettings,
 }: {
   routerId: string;
+  /** The router's own Lightning warning; the page hides its copy while this is shown. */
+  warning?: string;
   onOpenSettings: () => void;
 }) {
   const pushFailure = useToastStore((s) => s.pushFailure);
@@ -50,17 +53,18 @@ export function RouterLightningTx({
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<RouterLightningInvoice | null>(null);
 
+  // No toast on failure: a down node already has the router's warning above, and a stopped
+  // router the page's own status poll; the figures just read as unavailable.
   const refresh = useCallback(async () => {
     try {
       setLn(await getRouterLightning(routerId));
       setStale(false);
-    } catch (e) {
+    } catch {
       setStale(true);
-      pushFailure(e, "Could not refresh the Lightning node.");
     } finally {
       setLoading(false);
     }
-  }, [routerId, pushFailure]);
+  }, [routerId]);
 
   useEffect(() => {
     void refresh();
@@ -114,7 +118,7 @@ export function RouterLightningTx({
         "ROUTER_NOT_FOUND", "ROUTER_NOT_INITIALIZED",
       ].includes(e.code);
       setPayment(rejected ? null : { hash, status: "unknown" });
-      setStale(true);
+      void refresh();
       pushFailure(e, rejected ? "Payment was not submitted." : "Payment status unknown. Check the node's payments before retrying, to avoid paying twice.");
     }
   }
@@ -132,18 +136,23 @@ export function RouterLightningTx({
       );
       setCreated(inv);
     } catch (e) {
-      setStale(true);
+      void refresh();
       pushFailure(e, "Could not create Lightning invoice.");
     } finally {
       setCreating(false);
     }
   }
 
+  const warningNotice = warning && <Notice tone="warning">{warning}</Notice>;
+
   if (loading) {
     return (
-      <Card className="border-line-strong p-6 text-[13px] text-muted">
-        Checking router Lightning node…
-      </Card>
+      <div className="flex flex-col gap-3">
+        {warningNotice}
+        <Card className="border-line-strong p-6 text-[13px] text-muted">
+          Checking router Lightning node…
+        </Card>
+      </div>
     );
   }
 
@@ -153,9 +162,9 @@ export function RouterLightningTx({
         <div className="flex flex-wrap items-center justify-between gap-3">
           {!ln && <Button onClick={() => void refresh()}>Retry</Button>}
           <span>
-            {!ln ? "Could not reach the Lightning node. Check the connection and retry." : ln.configured
+            {warning ?? (!ln ? "Could not reach the Lightning node. Check the connection and retry." : ln.configured
               ? "This router could not reach its Lightning node. Check Settings → Lightning node and restart the router."
-              : "Configure a Lightning node in Settings → Lightning node to send and receive Lightning invoices from this router."}
+              : "Configure a Lightning node in Settings → Lightning node to send and receive Lightning invoices from this router.")}
           </span>
           <Button size="sm" variant="secondary" onClick={onOpenSettings}>
             Open Settings
@@ -166,6 +175,8 @@ export function RouterLightningTx({
   }
 
   return (
+    <>
+    {warningNotice}
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Card className="flex h-full flex-col gap-4 border-line-strong p-6">
         <div className="flex items-center justify-between gap-3">
@@ -309,5 +320,6 @@ export function RouterLightningTx({
         )}
       </Card>
     </div>
+    </>
   );
 }

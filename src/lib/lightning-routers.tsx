@@ -73,7 +73,8 @@ export function LiveRouterPicker({
         onClick={() => setOpen((v) => !v)}
         className="flex items-center justify-between gap-3 rounded-control border border-line bg-surface-raised px-3.5 py-2.5 text-left text-[12px] outline-none transition-colors hover:border-line-strong focus-visible:shadow-ring"
       >
-        <span className="flex min-w-0 items-center gap-2">
+        {/* The fee wraps under the name rather than truncating it to a few characters. */}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
           {!selectedAddress && resolved && (
             <span className="rounded-pill border border-success/45 bg-success/[0.08] px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-success">
               Auto
@@ -86,19 +87,17 @@ export function LiveRouterPicker({
               {selectedAddress ? routerName(selectedAddress) : "Auto: pick the cheapest online router"}
             </span>
           )}
-        </span>
-        <span className="flex flex-none items-center gap-2">
           {resolved && (
-            <span className="font-mono text-[11px] text-subtle">
+            <span className="ml-auto font-mono text-[11px] text-subtle">
               {formatNumber(resolved.terms.amountRelativeFeePct, 4)}% + {resolved.terms.baseFee} sats
             </span>
           )}
-          <ChevronDown
-            size={14}
-            strokeWidth={2}
-            className={`text-subtle transition-transform ${open ? "rotate-180" : ""}`}
-          />
         </span>
+        <ChevronDown
+          size={14}
+          strokeWidth={2}
+          className={`flex-none text-subtle transition-transform ${open ? "rotate-180" : ""}`}
+        />
       </button>
 
       {open && (
@@ -152,13 +151,13 @@ export function LiveRouterPicker({
                     selectedAddress === r.address ? "bg-[var(--color-hover)]" : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                     <span className="truncate font-mono text-[12px] text-foreground">{r.label}</span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted">
+                    <span className="ml-auto shrink-0 font-mono text-[11px] text-muted">
                       {formatNumber(r.terms.amountRelativeFeePct, 4)}% + {r.terms.baseFee} sats
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-subtle">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-subtle">
                     <span>
                       {serves
                         ? `${formatNumber(r.terms.minSize)}–${formatNumber(max)} sats`

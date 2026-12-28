@@ -17,6 +17,7 @@ import {
   TxArtifact,
   satsToBtc,
 } from "../../components/ui/report";
+import { lightningRouters, type LnRouterOption } from "../../lib/lightning-routers";
 import { routerName } from "../../lib/market-format";
 import { formatDuration, LIGHTNING_REPORT_STATUS } from "../../lib/wallet-format";
 
@@ -27,6 +28,12 @@ export function LightningSwapReportPage() {
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [jsonOpen, setJsonOpen] = useState(false);
+  const [routers, setRouters] = useState<LnRouterOption[]>([]);
+
+  useEffect(() => {
+    // Best-effort, for the names the swap page shows: without the offerbook, addresses stay.
+    void lightningRouters().then(setRouters).catch(() => {});
+  }, []);
 
   // Loads overlap (mount, events, the poll); only the latest may land, and none after unmount.
   const seq = useRef(0);
@@ -219,7 +226,7 @@ export function LightningSwapReportPage() {
                     className="truncate font-mono text-[12px] text-foreground"
                     title={entry.address}
                   >
-                    {routerName(entry.address)}
+                    {routers.find((r) => r.address === entry.address)?.label ?? routerName(entry.address)}
                   </span>
                   <span className="font-mono text-[10.5px] text-subtle">{entry.role}</span>
                 </span>

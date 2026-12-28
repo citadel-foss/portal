@@ -426,7 +426,7 @@ export interface RouterChannel {
   inbound: number;
   isOutbound: boolean;
   confirmations: number | null;
-  state: "pending" | "ready" | "closing" | "closed" | "open_failed" | "unknown";
+  state: "pending" | "ready" | "closed" | "open_failed" | "unknown";
   usable: boolean;
 }
 

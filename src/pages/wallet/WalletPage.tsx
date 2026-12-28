@@ -339,7 +339,7 @@ export function WalletPage() {
         ]}
       />
 
-      <section className="mt-3 grid grid-cols-[minmax(0,1.46fr)_minmax(410px,1fr)] gap-3">
+      <section className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.46fr)_minmax(410px,1fr)]">
         <Card className="flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
           <header className="flex items-baseline gap-3 border-b border-line px-4.5 py-4">
             <h3 className="font-header text-[15px] font-bold text-foreground">UTXOs</h3>
@@ -363,10 +363,10 @@ export function WalletPage() {
                 column sized itself to that row's own digits, and a 9,822,645 row then
                 resolved different column edges than a 40,828 one — sliding the pills
                 out of line down the list. */}
-            <div className="grid grid-cols-[minmax(0,1fr)_92px_92px_124px_44px] gap-3 px-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
+            <div className="grid grid-cols-[minmax(0,1fr)_124px_44px] gap-3 px-3 font-mono sm:grid-cols-[minmax(0,1fr)_92px_92px_124px_44px] text-[10.5px] uppercase tracking-[0.18em] text-subtle">
               <span>Address</span>
-              <span>Type</span>
-              <span className="text-right">Confirms</span>
+              <span className="max-sm:hidden">Type</span>
+              <span className="text-right max-sm:hidden">Confirms</span>
               <span className="text-right">Amount</span>
               <span />
             </div>
@@ -379,7 +379,7 @@ export function WalletPage() {
                 return (
                   <div
                     key={`${u.txid}:${u.vout}`}
-                    className="grid min-h-[58px] grid-cols-[minmax(0,1fr)_92px_92px_124px_44px] items-center gap-3 px-3 py-2.5 transition-colors duration-200 hover:bg-[var(--color-hover)]"
+                    className="grid min-h-[58px] grid-cols-[minmax(0,1fr)_124px_44px] items-center sm:grid-cols-[minmax(0,1fr)_92px_92px_124px_44px] gap-3 px-3 py-2.5 transition-colors duration-200 hover:bg-[var(--color-hover)]"
                   >
                     <span className="min-w-0">
                       {u.address ? (
@@ -395,8 +395,8 @@ export function WalletPage() {
                         </span>
                       )}
                     </span>
-                    <Pill label={bucket.toUpperCase()} className={TYPE_PILL_CLASS[bucket]} />
-                    <span className="justify-self-end font-numeric text-[11.5px] text-muted">
+                    <Pill label={bucket.toUpperCase()} className={`${TYPE_PILL_CLASS[bucket]} max-sm:hidden`} />
+                    <span className="justify-self-end font-numeric text-[11.5px] text-muted max-sm:hidden">
                       {formatNumber(u.confirmations)}
                     </span>
                     <SatsAmount sats={u.amountSats} className="justify-self-end text-[13px] font-semibold text-success" />
@@ -506,7 +506,7 @@ export function WalletPage() {
                         <span className="text-[10.5px] text-subtle">{formatTimestamp(tx.completedAt)}</span>
                       </span>
                     </span>
-                    <span className="flex flex-col items-end gap-1 text-[11px] text-muted">
+                    <span className="flex flex-col items-end gap-1 text-right text-[11px] text-muted">
                       {tx.status === "finished" || tx.status === "pending" ? (
                         <>
                           <span>
@@ -552,9 +552,9 @@ export function WalletPage() {
                     <ExternalLinkButton txid={tx.txid} />
                   </span>
                   <span className="flex items-center justify-between gap-3 pl-[44px]">
-                    <span className="flex items-center gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <span
-                        className={`w-fit rounded-control border px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide ${
+                        className={`w-fit whitespace-nowrap rounded-control border px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide ${
                           tx.confirmations >= 6
                             ? "border-success/32 bg-success/10 text-success"
                             : "border-warning/35 bg-warning/10 text-warning"

@@ -128,11 +128,12 @@ export interface CircuitView {
   /** A block per leg still to confirm; once every leg has, only protocol chatter is left. */
   etaLabel: string;
   hopsConfirmed: number;
-  sendAmountSats?: number;
+  /** `null` where the swap has the figure but has not learned it yet: shown as a dash, not 0. */
+  sendAmountSats?: number | null;
   receiveAmountSats?: number;
-  totalFeeSats?: number;
+  totalFeeSats?: number | null;
   /** `totalFeeSats` split the way the summary panel splits it, so the two agree. */
-  routerFeeSats?: number;
+  routerFeeSats?: number | null;
   miningFeeSats?: number;
   /** Set when this swap pays a third party rather than returning the coins to the wallet. */
   paymentAddress?: string;

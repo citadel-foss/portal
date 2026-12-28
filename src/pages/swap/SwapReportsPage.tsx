@@ -204,13 +204,13 @@ export function SwapReportsPage() {
           </Card>
 
           <Card className="mt-4 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
-            <div className="grid grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
               <span />
               <span>Swap ID</span>
-              <span>When</span>
-              <span>Duration</span>
+              <span className="max-sm:hidden">When</span>
+              <span className="max-sm:hidden">Duration</span>
               <span>Amount sent</span>
-              <span>Routers</span>
+              <span className="max-sm:hidden">Routers</span>
               <span>Fee</span>
             </div>
             <div className="flex flex-1 flex-col divide-y divide-line overflow-y-auto">
@@ -226,23 +226,23 @@ export function SwapReportsPage() {
                   <Link
                     key={r.swapId}
                     to={`/swap/reports/lightning/${encodeURIComponent(r.swapId)}`}
-                    className="grid cursor-pointer grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200 hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-primary)_45%,transparent)]"
+                    className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200 hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-primary)_45%,transparent)]"
                   >
                     <StatusChip tone={status.chip} shape="tile" className="h-[34px] w-[34px] justify-center px-0">
                       <Zap size={16} strokeWidth={2} />
                     </StatusChip>
                     <span className="flex min-w-0 flex-col gap-1">
-                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted" />
+                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted max-sm:truncate" />
                       <StatusChip tone={status.chip} className="self-start">{status.label}</StatusChip>
                     </span>
-                    <span className="font-mono text-[11.5px] text-subtle">
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {formatRelativeTime(r.completedAt)}
                     </span>
-                    <span className="font-mono text-[11.5px] text-subtle">
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {formatDuration(r.durationSeconds)}
                     </span>
                     <SatsAmount sats={r.sentSats} className="text-[12.5px] font-semibold text-foreground" />
-                    <span className="font-mono text-[12px] text-foreground">
+                    <span className="font-mono text-[12px] text-foreground max-sm:hidden">
                       {new Set([r.firstRouter, r.secondRouter].filter(Boolean)).size}
                     </span>
                     <SatsAmount sats={fee} className="text-[12px] text-warning" />
@@ -298,13 +298,13 @@ export function SwapReportsPage() {
           </Card>
 
           <Card className="mt-4 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
-            <div className="grid grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
               <span />
               <span>Swap ID</span>
-              <span>When</span>
-              <span>Duration</span>
+              <span className="max-sm:hidden">When</span>
+              <span className="max-sm:hidden">Duration</span>
               <span>Amount</span>
-              <span>Routers</span>
+              <span className="max-sm:hidden">Routers</span>
               <span>Fee</span>
             </div>
             <div className="flex flex-1 flex-col divide-y divide-line overflow-y-auto">
@@ -319,15 +319,15 @@ export function SwapReportsPage() {
                   <>
                     <StatusChip tone={STATUS_TONE[r.status]} shape="tile" className="h-[34px] w-[34px] justify-center px-0"><Icon size={17} strokeWidth={2} /></StatusChip>
                     <span className="flex min-w-0 flex-col gap-1">
-                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted" />
+                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted max-sm:truncate" />
                       <StatusChip tone={STATUS_TONE[r.status] ?? "warning"} className="self-start">{STATUS_LABEL[r.status] ?? rawStatusLabel}</StatusChip>
                     </span>
-                    <span className="font-mono text-[11.5px] text-subtle">
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {r.endTimestamp === undefined
                         ? `started ${formatRelativeTime(r.startTimestamp)}`
                         : formatRelativeTime(r.endTimestamp)}
                     </span>
-                    <span className="font-mono text-[11.5px] text-subtle">
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {r.endTimestamp !== undefined ? (
                         formatDuration(r.endTimestamp - r.startTimestamp)
                       ) : r.status === "interrupted" && blocksLeft !== undefined ? (
@@ -341,7 +341,7 @@ export function SwapReportsPage() {
                       )}
                     </span>
                     <SatsAmount sats={r.outgoingAmountSats} className="text-[12.5px] font-semibold text-foreground" />
-                    <span className="font-mono text-[12px] text-foreground">{r.routersCount}</span>
+                    <span className="font-mono text-[12px] text-foreground max-sm:hidden">{r.routersCount}</span>
                     {r.reported ? (
                       <SatsAmount sats={r.feePaidSats} className="text-[12px] text-warning" />
                     ) : (
@@ -350,7 +350,7 @@ export function SwapReportsPage() {
                   </>
                 );
                 const grid =
-                  "grid grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200";
+                  "grid grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200";
                 const interactive =
                   "cursor-pointer hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-primary)_45%,transparent)]";
                 const target = swapReportLink(r);

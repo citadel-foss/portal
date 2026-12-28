@@ -48,9 +48,6 @@ pub struct MakerRuntime {
     /// node stopped answering, or never accepted its API key, so a connected backend proves
     /// nothing; the status poll reads this rather than calling the node itself.
     pub node_unreachable: AtomicBool,
-    /// Channels this router asked to close. Mid-shutdown, LDK reports a channel as not ready and
-    /// the crate maps that to Pending, so without this a close reads as a channel still opening.
-    pub closing_channels: Mutex<HashSet<String>>,
 }
 
 /// One persisted maker registration plus its optional process-local runtime.

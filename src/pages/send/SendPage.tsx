@@ -228,7 +228,7 @@ function SendPanel() {
   // Its own row, not the Receive card's whole span: opening Recent Addresses grows only the
   // Receive card, which spills into a second row this card never enters.
   return (
-    <Card className="flex flex-col gap-4 self-start border-line-strong p-6 lg:h-full">
+    <Card className="flex flex-col gap-4 self-start border-line-strong p-4 sm:p-6 lg:h-full">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <span className="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-danger/40 bg-danger/[0.08] text-danger">
@@ -266,7 +266,7 @@ function SendPanel() {
         spellCheck={false}
       />
 
-      <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto]">
         <TextField
           label="Amount"
           inputMode="decimal"

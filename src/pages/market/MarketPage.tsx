@@ -623,8 +623,8 @@ export function MarketPage() {
       />
 
       <Card className="mt-3 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
-        <div className="flex shrink-0 items-center justify-between gap-3.5 border-b border-line px-4.5 py-4">
-          <div className="inline-flex items-center gap-1 rounded-full p-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3.5 border-b border-line px-4.5 py-4">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-full p-1">
             {(
               [
                 ["good", "Good Routers", good.length],
@@ -637,7 +637,7 @@ export function MarketPage() {
                 key={value}
                 type="button"
                 onClick={() => setTab(value)}
-                className={`relative min-h-[30px] whitespace-nowrap rounded-full px-3.5 text-[11.5px] font-medium transition-colors ${
+                className={`relative min-h-[30px] whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-medium sm:px-3.5 transition-colors ${
                   tab === value ? STATUS_TAB_CLASS[value].text : "text-muted hover:text-foreground"
                 }`}
               >

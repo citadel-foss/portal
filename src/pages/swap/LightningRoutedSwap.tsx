@@ -154,9 +154,11 @@ function buildCircuitView(
 
   const firstAddr = rep?.firstRouter ?? progress.firstRouter;
   const secondAddr = rep?.secondRouter ?? progress.secondRouter;
-  const sent = rep?.sentSats ?? progress.amountSats;
+  // Hop 1's value and both quoted fees only come back with the crate's report; the amount asked
+  // for is hop 2's, so it stands in for what is received.
+  const sent = rep ? rep.sentSats : null;
   const received = rep?.receivedSats ?? progress.amountSats;
-  const routerFees = rep ? rep.firstFeeSats + rep.secondFeeSats : 0;
+  const routerFees = rep ? rep.firstFeeSats + rep.secondFeeSats : null;
   const fundingTxid = progress.fundingOutpoint?.split(":")[0] ?? "";
   const claimTxid = progress.claimTxid ?? "";
 
@@ -208,7 +210,7 @@ function buildCircuitView(
         index: 0,
         stage: complete || idx >= 2 ? "confirmed" : idx === 1 ? "confirming" : "broadcast",
         tone: complete || idx >= 2 ? "success" : failed ? "danger" : "active",
-        amountSats: sent,
+        amountSats: sent ?? undefined,
         contractCount: 1,
         txids: fundingTxid ? [fundingTxid] : [],
       },
@@ -216,7 +218,7 @@ function buildCircuitView(
         index: 1,
         stage: complete || idx >= 3 ? "confirmed" : idx === 2 ? "confirming" : "pending",
         tone: complete || idx >= 3 ? "success" : idx === 2 ? "active" : "idle",
-        amountSats: rep ? rep.receivedSats + rep.secondFeeSats : received,
+        amountSats: rep ? rep.receivedSats + rep.secondFeeSats : undefined,
         contractCount: 1,
         txids: [],
       },
@@ -253,7 +255,6 @@ function buildCircuitView(
     receiveAmountSats: received,
     totalFeeSats: routerFees,
     routerFeeSats: routerFees,
-    miningFeeSats: 0,
     sweepTxid: complete && claimTxid ? claimTxid : undefined,
   };
 }
@@ -518,13 +519,13 @@ export function LightningRoutedSwap() {
     : invalidAmount
     ? unit === "sats" ? "Enter a whole number of sats." : "Enter a valid amount."
     : amount <= 0
-      ? null
+      ? "Enter an amount to swap."
       : routers.length < 2
         ? "A routed swap needs two online Lightning routers that accept the selected confirmation count."
         : !resolvedHop2
-          ? `No online router can handle ${formatNumber(amount)} sats for Lightning → On-chain.`
+          ? `No online router can handle ${formatNumber(amount)} ${amount === 1 ? "sat" : "sats"} for Lightning → On-chain.`
           : !resolvedHop1
-            ? `No other online router can handle ${formatNumber(middleAmount)} sats for On-chain → Lightning.`
+            ? `No other online router can handle ${formatNumber(middleAmount)} ${middleAmount === 1 ? "sat" : "sats"} for On-chain → Lightning.`
             : totalCommitted > spendable
               ? `Not enough funds: this swap needs ${formatNumber(totalCommitted)} sats plus the on-chain fee, but the wallet can spend ${formatNumber(spendable)} sats.`
               : null;
@@ -858,7 +859,7 @@ export function LightningRoutedSwap() {
                   confirmations={Number(minConfirms)}
                   selectedAddress={firstSelected}
                   resolved={resolvedHop1}
-                  excludeAddress={resolvedHop2?.address ?? secondSelected}
+                  excludeAddress={secondSelected}
                   onSelect={setFirstSelected}
                 />
                 <LiveRouterPicker

@@ -69,14 +69,21 @@ export function SwapCircuit({
   // would otherwise collide nodes.
   const geo = buildCircuit(view.routerCount, Math.min(available || maxSize, maxSize));
   const canvas = geo.size;
+  // The readout and router labels need a ring this wide to sit inside it; on a phone they would
+  // pile onto each other and the wallet card, so the readout drops below the ring instead.
+  const compact = canvas < 600;
+  // buildCircuit never shrinks the ring below what keeps nodes apart, which is wider than a phone
+  // card; scale it to the row instead of letting the card clip its edge labels.
+  const scale = available && canvas > available ? available / canvas : 1;
 
   return (
     <div ref={host} className="w-full">
+    <div className="mx-auto" style={{ width: canvas * scale, height: canvas * scale }}>
     <div
-      className={`relative mx-auto ${
+      className={`relative origin-top-left ${
         view.act === "finalizing" && !reduceMotion ? "circuit-heartbeat" : ""
       }`}
-      style={{ width: canvas, height: canvas }}
+      style={{ width: canvas, height: canvas, transform: scale < 1 ? `scale(${scale})` : undefined }}
     >
       <svg
         width={canvas}
@@ -109,16 +116,17 @@ export function SwapCircuit({
         />
       ))}
 
-      {view.hops.map((hop) => (
-        <RouterLabel key={`label-${hop.index}`} geo={geo} hop={hop} />
-      ))}
+      {!compact &&
+        view.hops.map((hop) => <RouterLabel key={`label-${hop.index}`} geo={geo} hop={hop} />)}
 
-      <CenterReadout geo={geo} view={view} inspect={inspect} />
+      {!compact && <CenterReadout geo={geo} view={view} inspect={inspect} />}
 
       {/* Painted last: the wallet is the one node that must never be occluded, and on a long
           route its card reaches close to the ticks either side of the seam. */}
       <WalletNode geo={geo} view={view} onHover={onHover} />
     </div>
+    </div>
+    {compact && <CenterReadout geo={null} view={view} inspect={inspect} />}
     </div>
   );
 }
@@ -459,15 +467,22 @@ function CenterReadout({
   view,
   inspect,
 }: {
-  geo: CircuitGeometry;
+  geo: CircuitGeometry | null;
   view: CircuitView;
   inspect: Inspect | null;
 }) {
-  const width = Math.min(340, geo.radius * 1.35);
   return (
     <div
-      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-      style={{ left: geo.center.x, top: geo.center.y, width }}
+      className={
+        geo
+          ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+          : "pointer-events-none mx-auto mt-4 max-w-[340px]"
+      }
+      style={
+        geo
+          ? { left: geo.center.x, top: geo.center.y, width: Math.min(340, geo.radius * 1.35) }
+          : undefined
+      }
     >
       <AnimatePresence mode="wait">
         <motion.div
@@ -549,7 +564,7 @@ function StageBody({ view }: { view: CircuitView }) {
 
       <div className="mt-3 w-full border-t border-line pt-2">
         {view.sendAmountSats !== undefined && (
-          <Row label="Sent" value={`${formatNumber(view.sendAmountSats)} sats`} />
+          <Row label="Sent" value={satsOrDash(view.sendAmountSats)} />
         )}
         {view.paymentAmountSats !== undefined ? (
           <Row label="Receiver gets" value={`${formatNumber(view.paymentAmountSats)} sats`} />
@@ -559,7 +574,7 @@ function StageBody({ view }: { view: CircuitView }) {
           )
         )}
         {view.routerFeeSats !== undefined && (
-          <Row label="Router fees" value={`${formatNumber(view.routerFeeSats)} sats`} />
+          <Row label="Router fees" value={satsOrDash(view.routerFeeSats)} />
         )}
         {view.miningFeeSats !== undefined && (
           <Row label="Mining fees" value={`${formatNumber(view.miningFeeSats)} sats`} />
@@ -647,7 +662,7 @@ function EdgeBody({ edge, view }: { edge: EdgeView; view: CircuitView }) {
 
 function WalletBody({ view }: { view: CircuitView }) {
   const net =
-    view.sendAmountSats !== undefined && view.receiveAmountSats !== undefined
+    view.sendAmountSats != null && view.receiveAmountSats !== undefined
       ? view.receiveAmountSats - view.sendAmountSats
       : undefined;
   return (
@@ -656,19 +671,21 @@ function WalletBody({ view }: { view: CircuitView }) {
       <Sub>Funds leave the out-port and return to the in-port of this same wallet</Sub>
       <div className="mt-2 w-full border-t border-line pt-2">
         {view.sendAmountSats !== undefined && (
-          <Row label="Out" value={`${formatNumber(view.sendAmountSats)} sats`} />
+          <Row label="Out" value={satsOrDash(view.sendAmountSats)} />
         )}
         {view.receiveAmountSats !== undefined && (
           <Row label="In" value={`${formatNumber(view.receiveAmountSats)} sats`} />
         )}
         {view.totalFeeSats !== undefined && (
-          <Row label="Fees" value={`${formatNumber(view.totalFeeSats)} sats`} />
+          <Row label="Fees" value={satsOrDash(view.totalFeeSats)} />
         )}
         {net !== undefined && <Row label="Net" value={`${formatNumber(net)} sats`} />}
       </div>
     </>
   );
 }
+
+const satsOrDash = (sats: number | null) => (sats === null ? "—" : `${formatNumber(sats)} sats`);
 
 function Row({ label, value }: { label: string; value: string }) {
   return (

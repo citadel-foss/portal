@@ -128,7 +128,7 @@ pub async fn get_maker_lightning(
     // Weak, and `server` itself moves into the blocking task: if the router stops meanwhile,
     // the last reference must not drop on this async worker (its LDK backend owns a runtime).
     let polled = Arc::downgrade(&server);
-    let mut result = tokio::task::spawn_blocking(move || -> Result<RouterLightningDto, AppError> {
+    let result = tokio::task::spawn_blocking(move || -> Result<RouterLightningDto, AppError> {
         let info = ln.node_info().map_err(map_ln_error)?;
         let balances = ln.balances().map_err(map_ln_error)?;
         let raw_channels = ln.list_channels().map_err(map_ln_error)?;
@@ -228,15 +228,6 @@ pub async fn get_maker_lightning(
         runtime
             .node_unreachable
             .store(unreachable, std::sync::atomic::Ordering::Relaxed);
-        if let Ok(view) = result.as_mut() {
-            let mut closing = runtime.closing_channels.lock()?;
-            closing.retain(|id| view.channels.iter().any(|c| &c.user_channel_id == id));
-            for channel in &mut view.channels {
-                if channel.state != "closed" && closing.contains(&channel.user_channel_id) {
-                    channel.state = "closing".into();
-                }
-            }
-        }
     }
     result
 }
@@ -500,26 +491,15 @@ pub async fn close_maker_channel(
         .map_err(|_| AppError::new(ErrorCode::LightningInvalidPeer, "Invalid peer public key."))?;
     let (server, _) = running_server(state, &router_id, run)?;
     let ln = lightning_backend(&server)?;
-    // Same reason as the poll above: the router's last reference must not drop on this worker.
-    let closer = Arc::downgrade(&server);
-    drop(server);
-    let id = user_channel_id.clone();
+    // Moved in for the same reason as the poll above: the router's last reference must not drop
+    // on this worker.
     tokio::task::spawn_blocking(move || -> Result<(), AppError> {
-        ln.close_channel(&ChannelId(id), &pubkey, force)
+        let _server = server;
+        ln.close_channel(&ChannelId(user_channel_id), &pubkey, force)
             .map_err(map_ln_error)
     })
     .await
-    .map_err(AppError::internal)??;
-    if let Some(runtime) = state
-        .makers
-        .lock()?
-        .get(&router_id)
-        .and_then(|entry| entry.runtime.as_ref())
-        .filter(|runtime| std::ptr::eq(Arc::as_ptr(&runtime.server), closer.as_ptr()))
-    {
-        runtime.closing_channels.lock()?.insert(user_channel_id);
-    }
-    Ok(())
+    .map_err(AppError::internal)?
 }
 
 pub async fn create_maker_lightning_invoice(
