@@ -23,7 +23,7 @@ import {
   SatsAmount,
   StatusChip,
 } from "../../components/ui/display";
-import { Button, FeeRateField, SegmentedToggle, TextField } from "../../components/ui/inputs";
+import { Button, FeeRateField, MenuButton, SegmentedToggle, TextField } from "../../components/ui/inputs";
 import { chosenFeeRate, type FeeChoice, useFeeEstimate } from "../../lib/fee-rate";
 import { KNOWN_PEERS } from "../../lib/lightning-peers";
 import { formatNumber, parsePositiveSats } from "../../lib/wallet-format";
@@ -177,9 +177,20 @@ function ChannelCard({
             <CopyButton text={channel.channelId} title="Copy channel ID (not a Bitcoin address)" />
           </div>
           {closable && (
-            <Button size="sm" variant="secondary" onClick={onClose}>
-              Close
-            </Button>
+            <MenuButton
+              size="sm"
+              variant="secondary"
+              label="Close"
+              up
+              items={[
+                { label: "Regular close", description: "Close the channel directly.", onSelect: onClose },
+                {
+                  label: "Swap close",
+                  description: "Close the channel, then swap its coins. More privacy, higher cost.",
+                  unavailable: "Soon",
+                },
+              ]}
+            />
           )}
         </div>
       </div>
@@ -1009,10 +1020,19 @@ export function RouterLightningPanel({
               />
             )}
           </div>
-          <Button size="sm" onClick={() => setOpenModal(true)}>
-            <Plus size={14} strokeWidth={2.2} />
-            Open channel
-          </Button>
+          <MenuButton
+            size="sm"
+            label="Open channel"
+            icon={<Plus size={14} strokeWidth={2.2} />}
+            items={[
+              { label: "Regular open", description: "Open a channel directly.", onSelect: () => setOpenModal(true) },
+              {
+                label: "Swap open",
+                description: "Open a channel after performing a swap. More privacy, higher cost.",
+                unavailable: "Soon",
+              },
+            ]}
+          />
         </div>
 
         {channels.length === 0 ? (

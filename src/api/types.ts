@@ -882,10 +882,11 @@ export interface LightningSwapReport {
   swapId: string;
   firstRouter: string;
   secondRouter: string;
-  sentSats: number;
+  /** Null until known: a report saved mid-swap has only what the wallet's records held. */
+  sentSats: number | null;
   receivedSats: number;
-  firstFeeSats: number;
-  secondFeeSats: number;
+  firstFeeSats: number | null;
+  secondFeeSats: number | null;
   fundingOutpoint: string;
   claimTxid: string;
   /** Hop 1 refunds recovery broadcast; at most one confirmed. */

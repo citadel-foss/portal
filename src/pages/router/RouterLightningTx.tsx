@@ -1,4 +1,4 @@
-import { parsePositiveSats } from "../../lib/wallet-format";
+import { formatNumber, parsePositiveSats } from "../../lib/wallet-format";
 import { Zap } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -51,7 +51,10 @@ export function RouterLightningTx({
   const [recvAmountInput, setRecvAmountInput] = useState("");
   const [recvDesc, setRecvDesc] = useState("");
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<RouterLightningInvoice | null>(null);
+  // Kept with what it was requested for: the QR is the only record on screen of what was asked.
+  const [created, setCreated] = useState<
+    (RouterLightningInvoice & { amountSats: number | null; description: string }) | null
+  >(null);
 
   // No toast on failure: a down node already has the router's warning above, and a stopped
   // router the page's own status poll; the figures just read as unavailable.
@@ -129,12 +132,9 @@ export function RouterLightningTx({
     if (recvAmountInput.trim() && amt === null) return;
     setCreating(true);
     try {
-      const inv = await createRouterLightningInvoice(
-        routerId,
-        amt,
-        recvDesc.trim(),
-      );
-      setCreated(inv);
+      const description = recvDesc.trim();
+      const inv = await createRouterLightningInvoice(routerId, amt, description);
+      setCreated({ ...inv, amountSats: amt, description });
     } catch (e) {
       void refresh();
       pushFailure(e, "Could not create Lightning invoice.");
@@ -270,6 +270,7 @@ export function RouterLightningTx({
               placeholder="Any amount"
               value={recvAmountInput}
               onChange={(e) => setRecvAmountInput(e.target.value)}
+              disabled={creating}
               hint="Enter whole sats or leave blank for an open amount."
             />
             <TextField
@@ -277,6 +278,7 @@ export function RouterLightningTx({
               placeholder="Payment note"
               value={recvDesc}
               onChange={(e) => setRecvDesc(e.target.value)}
+              disabled={creating}
             />
             <div className="mt-auto pt-2">
               <Button
@@ -295,6 +297,16 @@ export function RouterLightningTx({
             <div className="flex flex-wrap items-center gap-5">
               <AddressQr address={created.invoice.toUpperCase()} alt="Router Lightning invoice QR code" />
               <div className="flex min-w-[200px] flex-1 flex-col gap-2">
+                <span className={LABEL}>Amount</span>
+                <span className="font-mono text-[13px] text-foreground">
+                  {created.amountSats === null ? "Open amount" : `${formatNumber(created.amountSats)} sats`}
+                </span>
+                {created.description && (
+                  <>
+                    <span className={LABEL}>Description</span>
+                    <span className="break-words text-[12.5px] text-muted">{created.description}</span>
+                  </>
+                )}
                 <span className={LABEL}>Invoice</span>
                 <span className="flex items-start gap-2">
                   <Identifier value={created.invoice} className="line-clamp-4 text-[11.5px] leading-5 text-muted" />

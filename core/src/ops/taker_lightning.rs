@@ -162,6 +162,7 @@ pub async fn start_lightning_routed_swap(
             if swap_instance.swap_running() {
                 return Err(AppError::swap_in_progress());
             }
+            refuse_while_claim_pending(taker)?;
             *swap_instance.active_ln_swap.lock()? = Some(initial);
             Ok(())
         })();
@@ -257,9 +258,7 @@ pub async fn start_lightning_routed_swap(
                     (err.code, progress.as_ref(), swap_id)
                 {
                     let mut report = pending_report(p, swap_id);
-                    if let Some(value) = in_record.as_ref().and_then(|r| r.value_sat) {
-                        report.sent_sats = value;
-                    }
+                    report.sent_sats = in_record.as_ref().and_then(|r| r.value_sat);
                     if let Some(outpoint) = funding.clone() {
                         report.funding_outpoint = outpoint;
                     }
@@ -294,10 +293,10 @@ pub async fn start_lightning_routed_swap(
                     swap_id: raw.swap_id,
                     first_router: raw.first_maker,
                     second_router: raw.second_maker,
-                    sent_sats: raw.sent.to_sat(),
+                    sent_sats: Some(raw.sent.to_sat()),
                     received_sats: raw.received.to_sat(),
-                    first_fee_sats: raw.first_fee.to_sat(),
-                    second_fee_sats: raw.second_fee.to_sat(),
+                    first_fee_sats: Some(raw.first_fee.to_sat()),
+                    second_fee_sats: Some(raw.second_fee.to_sat()),
                     funding_outpoint: raw.funding_outpoint.to_string(),
                     claim_txid: recovered
                         .map_or_else(|| raw.claim_txid.to_string(), |(_, txid)| txid),
@@ -347,6 +346,14 @@ pub async fn start_lightning_routed_swap(
                     if funding.is_some() {
                         p.funding_outpoint = funding;
                     }
+                    // As for the pending report above: without the id, the refund that settles
+                    // that report never reaches this live entry.
+                    if p.swap_id.is_none() && err.code == ErrorCode::ContractsBroadcasted {
+                        p.swap_id = in_record
+                            .as_ref()
+                            .and_then(|r| r.swap_id.strip_suffix("-in"))
+                            .map(str::to_owned);
+                    }
                     p.phase = LightningSwapPhaseDto::Failed;
                     p.error = Some(err.message.clone());
                 }
@@ -394,10 +401,12 @@ fn pending_report(p: &LightningSwapProgressDto, swap_id: String) -> LightningSwa
         swap_id,
         first_router: p.first_router.clone().unwrap_or_default(),
         second_router: p.second_router.clone().unwrap_or_default(),
-        sent_sats: p.amount_sats,
-        received_sats: 0,
-        first_fee_sats: 0,
-        second_fee_sats: 0,
+        sent_sats: None,
+        // Hop 2 pays out exactly the requested amount, so once its claim is out that is what
+        // arrives (before the claim's mining fee), whether or not its record survives.
+        received_sats: if p.claim_txid.is_some() { p.amount_sats } else { 0 },
+        first_fee_sats: None,
+        second_fee_sats: None,
         funding_outpoint: p.funding_outpoint.clone().unwrap_or_default(),
         claim_txid: p.claim_txid.clone().unwrap_or_default(),
         refund_txids: Vec::new(),
@@ -405,6 +414,23 @@ fn pending_report(p: &LightningSwapProgressDto, swap_id: String) -> LightningSwa
         duration_seconds: now.saturating_sub(p.started_at),
         completed_at: now,
     }
+}
+
+/// Refuses a new swap while a routed swap's hop 2 claim may still need a rebroadcast or fee bump.
+/// Any swap holds the taker for its whole run, which pauses Lightning recovery, and a claim left
+/// unconfirmed past its window lets the second router refund after the preimage is out. A claim
+/// that is not authorized can only end in that refund, so it does not hold swaps back.
+pub(crate) fn refuse_while_claim_pending(taker: &Taker) -> Result<(), AppError> {
+    let pending = taker.list_lightning_swaps()?.iter().any(|r| {
+        r.direction == "swap-out" && r.funding_outpoint.is_some() && r.holds_preimage && r.claim_authorized
+    });
+    if pending {
+        return Err(AppError::new(
+            ErrorCode::SwapInProgress,
+            "A Lightning swap is still waiting for its claim to confirm. Start this swap once it does, usually within a block or two.",
+        ));
+    }
+    Ok(())
 }
 
 fn swap_error(
@@ -613,9 +639,10 @@ pub(super) fn reconcile(
         };
         let before = (report.sent_sats, report.received_sats);
         // Only a report the swap never filled in: one it did carries the routers' own numbers.
-        if report.first_fee_sats == 0 && report.second_fee_sats == 0 {
+        // Zero fees mark one saved before fees were optional.
+        if report.first_fee_sats.unwrap_or(0) == 0 && report.second_fee_sats.unwrap_or(0) == 0 {
             if let Some(value) = hop("-in").and_then(|r| r.value_sat) {
-                report.sent_sats = value;
+                report.sent_sats = Some(value);
             }
             if let Some(value) = hop("-out").and_then(|r| r.value_sat) {
                 report.received_sats = value;
@@ -951,8 +978,11 @@ pub(super) fn schedule_recovery(state: &Arc<AppState>, instance: &Arc<TakerInsta
             let done = match records {
                 // A broadcast claim is read from the chain without a taker pass, so a settling
                 // swap clears within a poll of confirming rather than at the next due pass.
+                // An unreadable report journal is no work for the wallet: with no records left
+                // there is nothing to recover, so the wallet may close and its next unlock retries.
                 Ok(records) if records.is_empty() => {
                     !reconcile(&state, &instance, &[], Some(&records), as_of)
+                        || lightning_reports(&instance.data_dir, &instance.journal_key).is_err()
                 }
                 Ok(records) => {
                     reconcile(&state, &instance, &[], Some(&records), as_of);
@@ -995,8 +1025,8 @@ pub(super) fn schedule_recovery(state: &Arc<AppState>, instance: &Arc<TakerInsta
                 // A swap that settled meanwhile saw the flag still set and left its recovery to
                 // this worker. A swap still running schedules its own when it ends.
                 let again = !instance.swap_running()
-                    && (lightning_reports(&instance.data_dir, &instance.journal_key).map_or(
-                        true,
+                    // An unreadable journal does not count: see the empty-records case above.
+                    && (lightning_reports(&instance.data_dir, &instance.journal_key).is_ok_and(
                         |reports| {
                             reports
                                 .values()
@@ -1157,10 +1187,10 @@ mod tests {
             swap_id: "ab".repeat(32),
             first_router: "r1.onion:6102".into(),
             second_router: "r2.onion:6102".into(),
-            sent_sats: 51_000,
+            sent_sats: Some(51_000),
             received_sats: 50_000,
-            first_fee_sats: 500,
-            second_fee_sats: 500,
+            first_fee_sats: Some(500),
+            second_fee_sats: Some(500),
             funding_outpoint: "0000:0".into(),
             claim_txid: claim_txid.into(),
             refund_txids: refunds.iter().map(|t| t.to_string()).collect(),
@@ -1248,6 +1278,18 @@ mod tests {
     }
 
     #[test]
+    fn a_report_saved_mid_swap_leaves_unknown_figures_unknown() {
+        let mut p = sample_progress();
+        let funded = pending_report(&p, "abc".into());
+        assert_eq!((funded.sent_sats, funded.received_sats), (None, 0));
+        assert_eq!((funded.first_fee_sats, funded.second_fee_sats), (None, None));
+        // Once the claim is out, hop 2 pays exactly the amount asked for.
+        p.claim_txid = Some("ff".repeat(32));
+        let claimed = pending_report(&p, "abc".into());
+        assert_eq!((claimed.sent_sats, claimed.received_sats), (None, 50_000));
+    }
+
+    #[test]
     fn routed_log_lines_advance_progress_in_order() {
         let mut p = sample_progress();
         observe_log_line(
@@ -1299,10 +1341,10 @@ mod tests {
             swap_id: "abc123".into(),
             first_router: "r1.onion:6102".into(),
             second_router: "r2.onion:6102".into(),
-            sent_sats: 51_000,
+            sent_sats: Some(51_000),
             received_sats: 50_000,
-            first_fee_sats: 500,
-            second_fee_sats: 500,
+            first_fee_sats: Some(500),
+            second_fee_sats: Some(500),
             funding_outpoint: "0000:0".into(),
             claim_txid: "1111".into(),
             refund_txids: Vec::new(),

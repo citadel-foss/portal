@@ -158,7 +158,8 @@ function buildCircuitView(
   // for is hop 2's, so it stands in for what is received.
   const sent = rep ? rep.sentSats : null;
   const received = rep?.receivedSats ?? progress.amountSats;
-  const routerFees = rep ? rep.firstFeeSats + rep.secondFeeSats : null;
+  const routerFees =
+    rep && rep.firstFeeSats !== null && rep.secondFeeSats !== null ? rep.firstFeeSats + rep.secondFeeSats : null;
   const fundingTxid = progress.fundingOutpoint?.split(":")[0] ?? "";
   const claimTxid = progress.claimTxid ?? "";
 
@@ -218,7 +219,7 @@ function buildCircuitView(
         index: 1,
         stage: complete || idx >= 3 ? "confirmed" : idx === 2 ? "confirming" : "pending",
         tone: complete || idx >= 3 ? "success" : idx === 2 ? "active" : "idle",
-        amountSats: rep ? rep.receivedSats + rep.secondFeeSats : undefined,
+        amountSats: rep && rep.secondFeeSats !== null ? rep.receivedSats + rep.secondFeeSats : undefined,
         contractCount: 1,
         txids: [],
       },

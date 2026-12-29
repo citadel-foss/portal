@@ -91,8 +91,9 @@ export function SwapReportsPage() {
 
   useEffect(() => {
     void loadLnReports();
-    const listeners = ["ln-swap://finished", "ln-swap://settling", "ln-swap://updated"].map((event) =>
-      subscribe<string>(event, () => void loadLnReports()),
+    // Failed too: a swap that fails after funding saves a pending report and emits only that.
+    const listeners = ["ln-swap://finished", "ln-swap://settling", "ln-swap://failed", "ln-swap://updated"].map(
+      (event) => subscribe<unknown>(event, () => void loadLnReports()),
     );
     return () => {
       lnSeq.current++;
@@ -138,14 +139,19 @@ export function SwapReportsPage() {
     const sorted = [...(lnReports ?? [])];
     const dir = sortDir[sortField] === "asc" ? 1 : -1;
     if (sortField === "time") sorted.sort((a, b) => (a.completedAt - b.completedAt) * dir);
-    else sorted.sort((a, b) => (a.sentSats - b.sentSats) * dir);
+    else sorted.sort((a, b) => ((a.sentSats ?? 0) - (b.sentSats ?? 0)) * dir);
     return sorted;
   }, [lnReports, sortField, sortDir]);
 
   const lnStats = useMemo(() => {
     const all = (lnReports ?? []).filter((r) => r.status === "finished");
-    const totalVolume = all.reduce((sum, r) => sum + r.sentSats, 0);
-    const totalFees = all.reduce((sum, r) => sum + r.firstFeeSats + r.secondFeeSats, 0);
+    // A total with an unknown part in it is unknown, not a smaller number.
+    const totalVolume = all.some((r) => r.sentSats === null)
+      ? null
+      : all.reduce((sum, r) => sum + (r.sentSats ?? 0), 0);
+    const totalFees = all.some((r) => r.firstFeeSats === null || r.secondFeeSats === null)
+      ? null
+      : all.reduce((sum, r) => sum + (r.firstFeeSats ?? 0) + (r.secondFeeSats ?? 0), 0);
     return { total: all.length, totalVolume, totalFees };
   }, [lnReports]);
 
@@ -185,8 +191,15 @@ export function SwapReportsPage() {
             className="shrink-0"
             items={[
               { label: "Completed swaps", value: String(lnStats.total) },
-              { label: "Total volume", value: <SatsAmount sats={lnStats.totalVolume} />, tone: "primary" },
-              { label: "Router fees", value: <SatsAmount sats={lnStats.totalFees} /> },
+              {
+                label: "Total volume",
+                value: lnStats.totalVolume === null ? "Unknown" : <SatsAmount sats={lnStats.totalVolume} />,
+                tone: "primary",
+              },
+              {
+                label: "Router fees",
+                value: lnStats.totalFees === null ? "Unknown" : <SatsAmount sats={lnStats.totalFees} />,
+              },
             ]}
           />
 
@@ -220,7 +233,7 @@ export function SwapReportsPage() {
                 </p>
               )}
               {lnSorted.map((r) => {
-                const fee = r.firstFeeSats + r.secondFeeSats;
+                const fee = r.firstFeeSats === null || r.secondFeeSats === null ? null : r.firstFeeSats + r.secondFeeSats;
                 const status = LIGHTNING_REPORT_STATUS[r.status];
                 return (
                   <Link
@@ -241,11 +254,19 @@ export function SwapReportsPage() {
                     <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {formatDuration(r.durationSeconds)}
                     </span>
-                    <SatsAmount sats={r.sentSats} className="text-[12.5px] font-semibold text-foreground" />
+                    {r.sentSats === null ? (
+                      <span className="font-mono text-[12px] text-subtle">Unknown</span>
+                    ) : (
+                      <SatsAmount sats={r.sentSats} className="text-[12.5px] font-semibold text-foreground" />
+                    )}
                     <span className="font-mono text-[12px] text-foreground max-sm:hidden">
                       {new Set([r.firstRouter, r.secondRouter].filter(Boolean)).size}
                     </span>
-                    <SatsAmount sats={fee} className="text-[12px] text-warning" />
+                    {fee === null ? (
+                      <span className="font-mono text-[12px] text-subtle">Unknown</span>
+                    ) : (
+                      <SatsAmount sats={fee} className="text-[12px] text-warning" />
+                    )}
                   </Link>
                 );
               })}

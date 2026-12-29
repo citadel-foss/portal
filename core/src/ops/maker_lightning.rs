@@ -258,7 +258,10 @@ pub async fn get_maker_lightning_payment(
         .map_err(|_| AppError::new(ErrorCode::InvalidInput, "Invalid Lightning payment hash."))?;
     let (server, _) = running_server(state, &router_id, None)?;
     let ln = lightning_backend(&server)?;
+    // `server` moves in, as in every command here: if the router stops meanwhile, its last
+    // reference must not drop on this async worker (its LDK backend owns a runtime).
     tokio::task::spawn_blocking(move || {
+        let _server = server;
         ln.payment_outcome(hash)
             .map(LightningPaymentStatus::from)
             .map_err(map_ln_error)
@@ -286,6 +289,7 @@ pub async fn get_maker_node_address(
     let (server, _) = running_server(state, &router_id, run)?;
     let ln = lightning_backend(&server)?;
     tokio::task::spawn_blocking(move || {
+        let _server = server;
         ln.new_onchain_address()
             .map(|addr| addr.to_string())
             .map_err(map_ln_error)
@@ -401,13 +405,18 @@ pub async fn sweep_maker_node(
             ));
         }
     }
+    // Before taking the server, so it is never held across this await.
+    let router_addr = crate::ops::maker_wallet::get_maker_new_address(
+        state,
+        router_id.clone(),
+        AddressTypeDto::P2tr,
+    )
+    .await?;
     let (server, _) = running_server(state, &router_id, run)?;
     let ln = lightning_backend(&server)?;
-    let router_addr =
-        crate::ops::maker_wallet::get_maker_new_address(state, router_id, AddressTypeDto::P2tr)
-            .await?;
 
     tokio::task::spawn_blocking(move || -> Result<String, AppError> {
+        let _server = server;
         let parsed = Address::from_str(&router_addr.address)
             .map_err(|e| AppError::internal(format!("invalid router address: {e}")))?
             .assume_checked();
@@ -454,6 +463,7 @@ pub async fn open_maker_channel(
     let ln = lightning_backend(&server)?;
 
     tokio::task::spawn_blocking(move || -> Result<String, AppError> {
+        let _server = server;
         let balances = ln.balances().map_err(map_ln_error)?;
         let spendable = balances.spendable_onchain.to_sat();
         if spendable < amount_sats {

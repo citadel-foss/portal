@@ -47,6 +47,12 @@ const TYPE_PILL_CLASS: Record<string, string> = {
   Fidelity: "text-warning border-warning/35 bg-warning/10",
 };
 
+// A pending swap whose claim never went out is waiting on its refund, so it reads like a failed
+// one: by what was sent. Its received figure can still be set from the hop 2 record.
+function receives(tx: LightningSwapReport) {
+  return tx.status === "finished" || (tx.status === "pending" && tx.claimTxid !== "");
+}
+
 function Pill({ label, className }: { label: string; className: string }) {
   return (
     <span className={`w-fit rounded-control border px-2 py-0.5 font-mono text-[9.5px] ${className}`}>{label}</span>
@@ -180,8 +186,9 @@ export function WalletPage() {
     setLightningHistory(null);
     setLightningError(false);
     void load();
-    const listeners = ["ln-swap://finished", "ln-swap://settling", "ln-swap://updated"].map((event) =>
-      subscribe<string>(event, load),
+    // Failed too: a swap that fails after funding saves a pending report and emits only that.
+    const listeners = ["ln-swap://finished", "ln-swap://settling", "ln-swap://failed", "ln-swap://updated"].map(
+      (event) => subscribe<unknown>(event, load),
     );
     const timer = setInterval(() => {
       if (poll) void load();
@@ -207,9 +214,9 @@ export function WalletPage() {
       const amount = (row: HistoryRow) =>
         row.kind === "onchain"
           ? Math.abs(row.tx.amountSats)
-          : row.tx.status === "finished" || row.tx.status === "pending"
+          : receives(row.tx)
             ? row.tx.receivedSats
-            : row.tx.sentSats;
+            : (row.tx.sentSats ?? 0);
       rows.sort((a, b) => (amount(a) - amount(b)) * dir);
     } else {
       // By when Portal first saw it, the time each row shows. Without that, a transaction
@@ -507,17 +514,27 @@ export function WalletPage() {
                       </span>
                     </span>
                     <span className="flex flex-col items-end gap-1 text-right text-[11px] text-muted">
-                      {tx.status === "finished" || tx.status === "pending" ? (
+                      {receives(tx) ? (
                         <>
                           <span>
                             {tx.status === "finished" ? "You receive" : "To receive"} (before claim mining fee){" "}
                             <SatsAmount sats={tx.receivedSats} className="text-foreground" />
                           </span>
-                          <span>Router fees <SatsAmount sats={tx.firstFeeSats + tx.secondFeeSats} /></span>
+                          <span>
+                            Router fees{" "}
+                            {tx.firstFeeSats === null || tx.secondFeeSats === null ? (
+                              "Unknown"
+                            ) : (
+                              <SatsAmount sats={tx.firstFeeSats + tx.secondFeeSats} />
+                            )}
+                          </span>
                         </>
                       ) : (
                         // Nothing reached the receiver, and the quoted router fees were never paid.
-                        <span>Sent <SatsAmount sats={tx.sentSats} className="text-foreground" /></span>
+                        <span>
+                          Sent{" "}
+                          {tx.sentSats === null ? "Unknown" : <SatsAmount sats={tx.sentSats} className="text-foreground" />}
+                        </span>
                       )}
                     </span>
                   </Link>

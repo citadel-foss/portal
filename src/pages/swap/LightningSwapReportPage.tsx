@@ -98,8 +98,10 @@ export function LightningSwapReportPage() {
     );
   }
 
-  const totalFee = report.firstFeeSats + report.secondFeeSats;
-  const feePct = report.sentSats > 0 ? (totalFee / report.sentSats) * 100 : 0;
+  const totalFee =
+    report.firstFeeSats === null || report.secondFeeSats === null ? null : report.firstFeeSats + report.secondFeeSats;
+  const feePct = totalFee !== null && report.sentSats ? (totalFee / report.sentSats) * 100 : null;
+  const unknown = <span className="font-mono text-subtle">Unknown</span>;
   const [fundingTxid, fundingVoutRaw] = report.fundingOutpoint.split(":");
   const fundingVout = Number.parseInt(fundingVoutRaw ?? "0", 10) || 0;
   const startTimestamp = Math.max(0, report.completedAt - report.durationSeconds);
@@ -140,11 +142,16 @@ export function LightningSwapReportPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.3fr)_1fr]">
         <div className="flex flex-col gap-4">
           <ReportHero
-            label="Amount sent"
-            amountSats={report.sentSats}
+            label={report.sentSats === null ? "Amount received" : "Amount sent"}
+            amountSats={report.sentSats ?? report.receivedSats}
             secondary={
               <>
-                <SatsAmount sats={report.receivedSats} className="text-success" /> before claim mining fee
+                {report.sentSats !== null && (
+                  <>
+                    <SatsAmount sats={report.receivedSats} className="text-success" />{" "}
+                  </>
+                )}
+                before claim mining fee
               </>
             }
             tags={[
@@ -163,7 +170,7 @@ export function LightningSwapReportPage() {
               caption="The on-chain payment you made to fund hop 1."
               txid={fundingTxid}
               vout={fundingVout}
-              amountSats={report.sentSats}
+              amountSats={report.sentSats ?? undefined}
               accent={OUTGOING_ACCENT}
               arrow="↗"
             />
@@ -184,10 +191,10 @@ export function LightningSwapReportPage() {
               <SatsAmount sats={report.receivedSats} />
             </Row>
             <Row label="Hop 1 router fee">
-              <SatsAmount sats={report.firstFeeSats} />
+              {report.firstFeeSats === null ? unknown : <SatsAmount sats={report.firstFeeSats} />}
             </Row>
             <Row label="Hop 2 router fee">
-              <SatsAmount sats={report.secondFeeSats} />
+              {report.secondFeeSats === null ? unknown : <SatsAmount sats={report.secondFeeSats} />}
             </Row>
             <Row label="Requested confirmations">{report.minConfirmations}</Row>
             <Row label="Duration">{formatDuration(report.durationSeconds)}</Row>
@@ -195,22 +202,26 @@ export function LightningSwapReportPage() {
               <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
                 Total router fees
               </span>
-              <div className="text-right">
-                <SatsAmount
-                  sats={totalFee}
-                  className="font-mono text-[26px] leading-none text-foreground"
-                />
-                <p className="mt-2 font-mono text-[12px] text-muted">
-                  {satsToBtc(totalFee)} BTC
-                </p>
-              </div>
+              {totalFee === null ? (
+                unknown
+              ) : (
+                <div className="text-right">
+                  <SatsAmount
+                    sats={totalFee}
+                    className="font-mono text-[26px] leading-none text-foreground"
+                  />
+                  <p className="mt-2 font-mono text-[12px] text-muted">
+                    {satsToBtc(totalFee)} BTC
+                  </p>
+                </div>
+              )}
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-dashed border-line pt-3.5">
               <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
                 % Fees
               </span>
               <strong className="font-mono text-[15px] font-bold text-foreground">
-                {feePct.toFixed(2)}%
+                {feePct === null ? "Unknown" : `${feePct.toFixed(2)}%`}
               </strong>
             </div>
           </SectionCard>
@@ -230,10 +241,14 @@ export function LightningSwapReportPage() {
                   </span>
                   <span className="font-mono text-[10.5px] text-subtle">{entry.role}</span>
                 </span>
-                <SatsAmount
-                  sats={entry.feeSats}
-                  className="flex-none text-[12px] font-semibold text-warning"
-                />
+                {entry.feeSats === null ? (
+                  unknown
+                ) : (
+                  <SatsAmount
+                    sats={entry.feeSats}
+                    className="flex-none text-[12px] font-semibold text-warning"
+                  />
+                )}
               </div>
             ))}
           </SectionCard>

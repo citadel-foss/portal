@@ -1279,10 +1279,12 @@ pub struct LightningSwapReportDto {
     pub swap_id: String,
     pub first_router: String,
     pub second_router: String,
-    pub sent_sats: u64,
+    /// `None` until known: a report saved before the swap returned has only what the crate's
+    /// records hold, and a confirmed claim can leave no record to read the funding from.
+    pub sent_sats: Option<u64>,
     pub received_sats: u64,
-    pub first_fee_sats: u64,
-    pub second_fee_sats: u64,
+    pub first_fee_sats: Option<u64>,
+    pub second_fee_sats: Option<u64>,
     pub funding_outpoint: String,
     pub claim_txid: String,
     /// Hop 1 refunds recovery broadcast. Each pass builds a fresh one, so only the chain says
