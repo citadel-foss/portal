@@ -2,20 +2,29 @@ import { checkBackend, getBalances, getTransactions, getWalletInfo, listUtxos, s
 import { useTxNoticeStore } from "../store/tx-notifications";
 import { useWalletCacheStore } from "../store/wallet-cache";
 
-let hydrateInFlight: Promise<void> | null = null;
+let hydrateSeq = 0;
+let publishedSeq = 0;
+let publishedBalanceSeq = 0;
 let refreshInFlight: Promise<void> | null = null;
 
 /** Read the encrypted wallet file's persisted UTXO snapshot; no network I/O. */
 export function hydrateWalletCache(): Promise<void> {
-  if (hydrateInFlight) return hydrateInFlight;
-  hydrateInFlight = Promise.all([getWalletInfo(), getBalances(), listUtxos()])
-    .then(([info, balances, utxos]) => {
-      useWalletCacheStore.getState().setStoredData({ info, balances, utxos });
-    })
-    .finally(() => {
-      hydrateInFlight = null;
-    });
-  return hydrateInFlight;
+  // Every call reads afresh, and a read publishes unless a newer one already has: a read started
+  // before a sync or a swap must not land after, and overwrite, one taken since. A newer read
+  // that fails does not hold back an older good one.
+  const seq = ++hydrateSeq;
+  // Published on its own: the UTXO list can wait on the chain backend to label addresses, and the
+  // balance must not wait with it.
+  const balances = getBalances().then((next) => {
+    if (seq <= publishedBalanceSeq) return;
+    publishedBalanceSeq = seq;
+    useWalletCacheStore.getState().setBalances(next);
+  });
+  return Promise.all([getWalletInfo(), listUtxos(), balances]).then(([info, utxos]) => {
+    if (seq <= publishedSeq) return;
+    publishedSeq = seq;
+    useWalletCacheStore.getState().setStoredData({ info, utxos });
+  });
 }
 
 /** Run one coalesced Electrum sync, then refresh the visible wallet snapshot. */

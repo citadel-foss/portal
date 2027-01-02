@@ -76,6 +76,8 @@ export interface QuitBlockers {
   swapRunning: boolean;
   recoveryRunning: boolean;
   runningRouters: string[];
+  /** The running routers with Lightning swaps in flight: stopping one leaves them unwatched. */
+  lightningRouters: string[];
 }
 
 /** The latest published build against this one. `inPlace` is false when Portal can't replace its
@@ -208,6 +210,11 @@ export type ErrorCode =
   | "BACKEND_ROUTE_CHANGED"
   | "CONTRACTS_BROADCASTED"
   | "UPDATE_FAILED"
+  | "LIGHTNING_PAYMENT_NOT_SUBMITTED"
+  | "LIGHTNING_NOT_CONFIGURED"
+  | "LIGHTNING_NODE_ERROR"
+  | "LIGHTNING_INVALID_PEER"
+  | "LIGHTNING_INSUFFICIENT_FUNDS"
   | "INVALID_INPUT"
   | "STATE_POISONED"
   | "IO"
@@ -331,6 +338,21 @@ export interface Offer {
   bondTxid: string;
   bondVout: number;
   bondIsSpent: boolean;
+  /** Present only when the router serves Lightning swaps. Mirrors `LightningTermsDto` in core. */
+  lightning?: LightningTerms;
+}
+
+/** Limits are computed from the router's live channels at offer time. */
+export interface LightningTerms {
+  /** On-chain to Lightning. */
+  swapIn: boolean;
+  /** Lightning to on-chain. */
+  swapOut: boolean;
+  baseFee: number;
+  amountRelativeFeePct: number;
+  minSize: number;
+  maxSwapIn: number;
+  maxSwapOut: number;
 }
 
 export interface Router {
@@ -387,8 +409,69 @@ export interface RouterSettings {
   amountRelativeFeePct: number;
   timeRelativeFeePct: number;
   dataDir?: string;
+  requireBip324?: boolean | null;
+  ldkServerUrl?: string | null;
+  ldkApiKeyPath?: string | null;
+  ldkTlsCertPath?: string | null;
   /** The chain this router's wallet is on, once Portal has seen it start. */
   network?: string;
+}
+
+export interface RouterChannel {
+  channelId: string;
+  userChannelId: string;
+  counterparty: string;
+  capacity: number;
+  outbound: number;
+  inbound: number;
+  isOutbound: boolean;
+  confirmations: number | null;
+  state: "pending" | "ready" | "closed" | "open_failed" | "unknown";
+  usable: boolean;
+}
+
+export interface RouterLightningSwap {
+  id: string;
+  direction: "in" | "out";
+  phase: string;
+  amount: number;
+  fee: number;
+  locktime: number;
+  fundingOutpoint: string | null;
+  fundingHeight: number | null;
+  authorizedHeight: number | null;
+  refundTxid: string | null;
+}
+
+export interface LightningInvoice {
+  paymentHash: string;
+  network: string;
+  amountMsat: number | null;
+  description: string | null;
+  expiresAt: number;
+}
+
+export type LightningPaymentStatus = "pending" | "settled" | "failed" | "unknown";
+
+export interface RouterLightningInvoice {
+  invoice: string;
+  paymentHash: string;
+}
+
+export interface RouterLightning {
+  configured: boolean;
+  connected: boolean;
+  node: { nodeId: string; blockHeight: number } | null;
+  balances: {
+    nodeOnchainTotal: number;
+    nodeOnchainSpendable: number;
+    anchorReserve: number;
+    lightningTotal: number;
+  } | null;
+  canSend: number;
+  canReceive: number;
+  channels: RouterChannel[];
+  swaps: RouterLightningSwap[];
 }
 
 /** A wallet's or router's recovery phrase, decrypted for one response. */
@@ -442,6 +525,7 @@ export interface RouterStatus {
   walletEncrypted?: boolean;
   /** Whether the running router already holds an unspent bond. Undefined while stopped or busy. */
   hasBond?: boolean;
+  lightningWarning?: string;
 }
 
 export interface FidelityBond {
@@ -774,4 +858,74 @@ export interface BlocklistImport {
   updated: number;
   /** Rows not imported, by their 1-based line in the uploaded file. */
   rejected: { line: number; address: string; reason: string }[];
+}
+
+// ---------------------------------------------------------------------------
+// Wallet routed Lightning swaps
+// ---------------------------------------------------------------------------
+
+export interface LightningSwapRequest {
+  /** On-chain amount the wallet receives back from the second router. */
+  amountSats: number;
+  /** Left out, openswap picks one from the offerbook. */
+  firstRouter?: string;
+  secondRouter?: string;
+  minConfirmations: number;
+}
+
+/** `pending` until recovery settles both hops on-chain. Sent and received amounts of a report
+ * that never got the router's own numbers are what the HTLCs held; its fees read 0. */
+export type LightningReportStatus = "finished" | "pending" | "refunded" | "failed";
+
+export interface LightningSwapReport {
+  status: LightningReportStatus;
+  swapId: string;
+  firstRouter: string;
+  secondRouter: string;
+  /** Null until known: a report saved mid-swap has only what the wallet's records held. */
+  sentSats: number | null;
+  receivedSats: number;
+  firstFeeSats: number | null;
+  secondFeeSats: number | null;
+  fundingOutpoint: string;
+  claimTxid: string;
+  /** Hop 1 refunds recovery broadcast; at most one confirmed. */
+  refundTxids?: string[];
+  minConfirmations: number;
+  durationSeconds: number;
+  completedAt: number;
+}
+
+export type LightningSwapPhase =
+  | "negotiating"
+  | "funding"
+  | "routing"
+  | "claiming"
+  | "settling"
+  | "finished"
+  | "failed";
+
+export interface LightningSwapProgress {
+  swapId: string | null;
+  phase: LightningSwapPhase;
+  amountSats: number;
+  firstRouter: string | null;
+  secondRouter: string | null;
+  minConfirmations: number;
+  fundingOutpoint: string | null;
+  claimTxid: string | null;
+  error: string | null;
+  report: LightningSwapReport | null;
+  startedAt: number;
+}
+
+export interface PendingLightningSwap {
+  swapId: string;
+  direction: string;
+  locktime: number;
+  fundingOutpoint: string | null;
+  valueSat: number | null;
+  holdsPreimage: boolean;
+  claimAuthorized: boolean;
+  blocksUntilRefund: number | null;
 }

@@ -372,6 +372,60 @@
       "note": "Idempotent admission, relevant wallet/router generation, and domain lifecycle checks."
     },
     {
+      "name": "start_lightning_routed_swap",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "idempotent-key",
+      "note": "Starts a two-router Lightning swap on a dedicated thread; reports via ln-swap events."
+    },
+    {
+      "name": "get_lightning_swap_progress",
+      "executionClass": "read",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "In-memory lifecycle snapshot for the active routed Lightning swap."
+    },
+    {
+      "name": "clear_lightning_swap_progress",
+      "executionClass": "transient",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Clears a finished or failed routed Lightning swap snapshot."
+    },
+    {
+      "name": "list_lightning_swap_reports",
+      "executionClass": "read",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Reads sealed routed Lightning swap reports for the open wallet."
+    },
+    {
+      "name": "list_pending_lightning_swaps",
+      "executionClass": "read",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Redacted snapshot of unresolved Lightning swap records in the open wallet."
+    },
+    {
+      "name": "recover_lightning_swaps",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "idempotent-key",
+      "note": "Runs Lightning swap recovery (claims/refunds) for unresolved wallet records."
+    },
+    {
       "name": "cancel_swap",
       "executionClass": "transient",
       "desktop": true,
@@ -667,6 +721,105 @@
       "webAdaptation": "none",
       "retryClass": "none",
       "note": "Return the existing safe DTO; bound response size and redact internal details."
+    },
+    {
+      "name": "get_maker_lightning",
+      "executionClass": "probe",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Redacted snapshot of the router's Lightning node, balances, channels and in-flight swaps."
+    },
+    {
+      "name": "decode_lightning_invoice",
+      "executionClass": "read",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Verify a signed BOLT11 invoice and read its payment details."
+    },
+    {
+      "name": "get_maker_lightning_payment",
+      "executionClass": "probe",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "none",
+      "note": "Look up an outbound Lightning payment without exposing the preimage."
+    },
+    {
+      "name": "recover_maker_lightning_swaps",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Run a Lightning recovery pass on a running router and return the number examined."
+    },
+    {
+      "name": "get_maker_node_address",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "none",
+      "retryClass": "idempotent-key",
+      "note": "Generates a fresh on-chain receive address on the router's Lightning node wallet."
+    },
+    {
+      "name": "fund_maker_node",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Sends on-chain funds from the router wallet to its Lightning node wallet."
+    },
+    {
+      "name": "sweep_maker_node",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Sends on-chain funds from the Lightning node wallet back to the router wallet."
+    },
+    {
+      "name": "open_maker_channel",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Opens a Lightning channel from the router's node wallet; durable behind an idempotency key so a lost response never opens a second channel."
+    },
+    {
+      "name": "close_maker_channel",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Closes a Lightning channel cooperatively or forcefully."
+    },
+    {
+      "name": "create_maker_lightning_invoice",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Creates a BOLT11 invoice on the router's Lightning node."
+    },
+    {
+      "name": "pay_maker_lightning_invoice",
+      "executionClass": "durable",
+      "desktop": true,
+      "web": true,
+      "webAdaptation": "shared",
+      "retryClass": "idempotent-key",
+      "note": "Pays a BOLT11 invoice from the router's Lightning node; durable so it is never paid twice."
     },
     {
       "name": "list_makers",

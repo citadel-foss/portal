@@ -65,6 +65,12 @@ pub enum ErrorCode {
     BackendRouteChanged,
     /// The in-app update could not be downloaded, verified or put in place.
     UpdateFailed,
+    // lightning
+    LightningPaymentNotSubmitted,
+    LightningNotConfigured,
+    LightningNodeError,
+    LightningInvalidPeer,
+    LightningInsufficientFunds,
     // infrastructure
     StatePoisoned,
     Io,
@@ -104,7 +110,8 @@ impl ErrorCode {
             Self::SwapInProgress
             | Self::RouterBusy
             | Self::SensitiveOperationInProgress
-            | Self::RpcUnreachable => ErrorClass::Transient,
+            | Self::RpcUnreachable
+            | Self::LightningNodeError => ErrorClass::Transient,
 
             Self::WalletWrongPassword
             | Self::RpcAuthFailed
@@ -129,7 +136,11 @@ impl ErrorCode {
             | Self::RouterAlreadyRunning
             | Self::RouterNotRunning
             | Self::ReportNotFound
-            | Self::UpdateFailed => ErrorClass::NeedsInput,
+            | Self::UpdateFailed
+            | Self::LightningPaymentNotSubmitted
+            | Self::LightningNotConfigured
+            | Self::LightningInvalidPeer
+            | Self::LightningInsufficientFunds => ErrorClass::NeedsInput,
 
             // Funds are already committed to contracts; recovery owns them from here.
             Self::ContractsBroadcasted => ErrorClass::UnsafeToRetry,
@@ -172,6 +183,14 @@ impl AppError {
         Self::new(
             ErrorCode::RouterBusy,
             "a router start/stop operation is already in progress",
+        )
+    }
+
+    /// A request tied to one run of a router found a different run, or none, when it ran.
+    pub fn router_restarted() -> Self {
+        Self::new(
+            ErrorCode::RouterNotRunning,
+            "The router restarted after this was requested. Nothing was done. Try again.",
         )
     }
 
@@ -231,9 +250,13 @@ impl From<TakerError> for AppError {
             }
             _ => None,
         };
+        let message = match e {
+            TakerError::General(reason) => reason,
+            e => format!("{e:?}"),
+        };
         Self {
             code,
-            message: format!("{e:?}"),
+            message,
             details,
         }
     }

@@ -127,7 +127,7 @@ export function RouterSwapReportPage() {
         </div>
 
         <div className="flex flex-col gap-4">
-          <SectionCard title="Fee Details">
+          <SectionCard title="Fee details">
             <Row label="Received">
               <SatsAmount sats={report.incomingAmountSats} />
             </Row>
@@ -155,7 +155,7 @@ export function RouterSwapReportPage() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Contract Terms">
+          <SectionCard title="Contract terms">
             <Row label="Timelock">{formatNumber(report.timelock)} blocks</Row>
             <Row label="Duration">{formatDuration(report.swapDurationSeconds)}</Row>
             <Row label="Network">{report.network === "bitcoin" ? "mainnet" : report.network}</Row>

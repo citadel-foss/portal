@@ -67,6 +67,7 @@ pub async fn send_maker_to_address(
     maker_wallet::send_maker_to_address(
         &state,
         router_id,
+        None,
         address,
         amount_sats,
         fee_rate,

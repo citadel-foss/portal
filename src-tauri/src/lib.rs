@@ -4,8 +4,9 @@ mod commands;
 mod native;
 
 use commands::{
-    auth, blocklist, chain_backend, logs, maker, maker_reports, maker_settings, maker_wallet,
-    market, setup, shutdown, taker_reports, taker_swap, taker_wallet, update,
+    auth, blocklist, chain_backend, lightning, logs, maker, maker_lightning, maker_reports, maker_settings,
+    maker_wallet, market, setup, shutdown, taker_lightning, taker_reports, taker_swap,
+    taker_wallet, update,
 };
 use std::sync::Arc;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -155,6 +156,13 @@ pub fn run() {
             taker_swap::get_swap_preparation,
             taker_swap::recover_swap,
             taker_swap::get_recovery_status,
+            // taker routed Lightning swaps
+            taker_lightning::start_lightning_routed_swap,
+            taker_lightning::get_lightning_swap_progress,
+            taker_lightning::clear_lightning_swap_progress,
+            taker_lightning::list_lightning_swap_reports,
+            taker_lightning::list_pending_lightning_swaps,
+            taker_lightning::recover_lightning_swaps,
             taker_swap::list_recoveries,
             // taker reports
             taker_reports::list_swap_reports,
@@ -188,6 +196,17 @@ pub fn run() {
             maker_wallet::backup_maker_wallet,
             maker_wallet::sync_maker_wallet,
             maker_wallet::list_maker_fidelity_bonds,
+            maker_lightning::get_maker_lightning,
+            lightning::decode_lightning_invoice,
+            maker_lightning::get_maker_lightning_payment,
+            maker_lightning::recover_maker_lightning_swaps,
+            maker_lightning::get_maker_node_address,
+            maker_lightning::fund_maker_node,
+            maker_lightning::sweep_maker_node,
+            maker_lightning::open_maker_channel,
+            maker_lightning::close_maker_channel,
+            maker_lightning::create_maker_lightning_invoice,
+            maker_lightning::pay_maker_lightning_invoice,
             // maker settings (persisted, non-secret config)
             maker_settings::list_makers,
             maker_settings::get_saved_maker_settings,

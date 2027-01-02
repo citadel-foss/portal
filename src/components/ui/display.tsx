@@ -149,6 +149,11 @@ interface ModalProps {
 
 export function Modal({ title, children, footer, onClose, wide = false }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Callers pass inline closures that change on every render (a 15 s refresh re-renders the
+  // opener); the focus effect must not re-run for them, or it pulls focus back to the first
+  // control each time.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     // Queried on every Tab: content that loads after opening adds buttons, and a disabled
@@ -161,7 +166,7 @@ export function Modal({ title, children, footer, onClose, wide = false }: ModalP
     ].filter((el) => el.getClientRects().length > 0);
     focusables()[0]?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
       if (e.key !== "Tab") return;
       const focusable = focusables();
       if (!focusable.length) return;
@@ -176,7 +181,7 @@ export function Modal({ title, children, footer, onClose, wide = false }: ModalP
       window.removeEventListener("keydown", onKeyDown);
       previous?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   // Portalled to the body because `AppShell` animates each route inside a wrapper that keeps a
   // `transform` and a `filter`, and either one makes that wrapper the containing block for

@@ -83,7 +83,7 @@ function ConnectionChip() {
   const downTitle = live === false ? "Not answering" : undefined;
 
   return (
-    <span className="hidden items-center gap-1.5 md:inline-flex">
+    <span className="hidden items-center gap-1.5 lg:inline-flex">
       {network && (
         <span
           title={downTitle}
@@ -98,7 +98,7 @@ function ConnectionChip() {
       {backend && (
         <span
           title={downTitle ?? detail}
-          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-pill border px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest ${
+          className={`hidden items-center gap-1.5 whitespace-nowrap rounded-pill border px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest xl:inline-flex ${
             live
               ? `border-success/40 bg-success/[0.08] text-success ${LIVE_GLOW}`
               : "border-line bg-surface-raised text-subtle opacity-55"
@@ -208,7 +208,7 @@ function TopNav({
 
   return (
     <header
-      className="sticky top-0 z-30 grid flex-none grid-cols-[1fr_auto_1fr] items-center gap-6 px-8 py-5"
+      className="sticky top-0 z-30 grid flex-none grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[1fr_auto_1fr] sm:gap-4 sm:px-6 sm:py-5 lg:gap-6 lg:px-8"
       style={{
         background:
           "linear-gradient(to bottom, color-mix(in oklab, var(--color-bg) 92%, transparent) 0%, color-mix(in oklab, var(--color-bg) 92%, transparent) 65%, transparent 100%)",
@@ -217,7 +217,11 @@ function TopNav({
     >
       <Logo routerMode={routerMode} atRouterRoot={atRouterRoot} walletUnlocked={walletUnlocked} />
 
-      <nav className="flex items-center gap-1" aria-label="Main navigation">
+      {/* On a phone the nav takes its own row: logo, nav and actions cannot share 390px. */}
+      <nav
+        className="col-span-2 row-start-2 flex items-center justify-center gap-1 sm:col-span-1 sm:row-start-auto"
+        aria-label="Main navigation"
+      >
         {routerMode ? (
           <div className="flex items-center gap-2 rounded-pill border border-primary/25 bg-primary/[0.07] px-3.5 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-primary">
             <Server size={13} strokeWidth={1.9} /> Router Dashboard
@@ -228,7 +232,7 @@ function TopNav({
             to={item.path}
             end={item.path === "/"}
             className={({ isActive }) =>
-              `relative flex items-center gap-2 rounded-control px-3.5 py-2 text-[13.5px] outline-none transition-colors duration-200 focus-visible:shadow-ring active:translate-y-px ${
+              `relative flex items-center gap-2 rounded-control px-2 py-2 text-[13.5px] sm:px-2.5 lg:px-3.5 outline-none transition-colors duration-200 focus-visible:shadow-ring active:translate-y-px ${
                 isActive ? "font-semibold text-primary" : "font-medium text-muted hover:text-foreground"
               }`
             }
@@ -245,7 +249,7 @@ function TopNav({
                   aria-hidden="true"
                   dangerouslySetInnerHTML={{ __html: item.d }}
                 />
-                <span>{item.label}</span>
+                <span className="sm:max-lg:sr-only">{item.label}</span>
                 {isActive && (
                   <>
                     <motion.span
@@ -273,14 +277,14 @@ function TopNav({
         ))}
         {!routerMode && (
           <>
-            <span className="mx-2 h-5 w-px bg-line-strong" aria-hidden="true" />
+            <span className="mx-1 h-5 w-px bg-line-strong lg:mx-2" aria-hidden="true" />
             <NavLink
               to="/router"
-              className="lift flex items-center gap-2 rounded-control border border-router/25 bg-router/[0.07] px-3.5 py-2 text-[12.5px] font-semibold text-router outline-none hover:border-router/45 hover:bg-router/[0.12] focus-visible:shadow-ring"
+              className="lift flex items-center gap-2 rounded-control border border-router/25 bg-router/[0.07] px-2.5 py-2 xl:px-3.5 text-[12.5px] font-semibold text-router outline-none hover:border-router/45 hover:bg-router/[0.12] focus-visible:shadow-ring"
             >
               <Server size={14} strokeWidth={1.9} />
-              Router Console
-              <span aria-hidden="true">→</span>
+              <span className="max-xl:sr-only">Router Console</span>
+              <span aria-hidden="true" className="max-xl:hidden">→</span>
             </NavLink>
           </>
         )}

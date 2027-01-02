@@ -331,8 +331,9 @@ export const host: Host = {
     };
   },
   operations: {
-    blocking: async () => {
-      const response = await fetch(`${API}/operations`, {
+    blocking: async (routerId) => {
+      const query = routerId ? `?routerId=${encodeURIComponent(routerId)}` : "";
+      const response = await fetch(`${API}/operations${query}`, {
         credentials: "same-origin",
       });
       if (!response.ok) return [];

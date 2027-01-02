@@ -3,7 +3,7 @@
 
 import { AlertCircle, CheckCircle2, CircleHelp, XCircle, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import type { SwapStatus } from "../api/types";
+import type { LightningReportStatus, SwapStatus } from "../api/types";
 import { chainName, useConnectionStore } from "../store/connection";
 
 export function truncateMiddle(value: string, start = 12, end = 8): string {
@@ -121,9 +121,10 @@ function satsToUnitString(sats: number, unit: Unit, btcPriceUsd: number | null):
 }
 
 function unitStringToSats(input: string, unit: Unit, btcPriceUsd: number | null): number {
+  // Grouped sats ("10,000") are valid, and a fractional sat is a typo, not a rounding.
+  if (unit === "sats") return parsePositiveSats(input) ?? 0;
   const n = Number(input);
   if (!Number.isFinite(n) || n <= 0) return 0;
-  if (unit === "sats") return Math.round(n);
   if (unit === "btc") return Math.round(n * SATS_PER_BTC);
   if (!btcPriceUsd) return 0;
   return Math.round((n / btcPriceUsd) * SATS_PER_BTC);
@@ -251,4 +252,22 @@ export function formatBlockWait(blocks: number): string {
   const minutes = blocks * MINUTES_PER_BLOCK;
   if (minutes < 90) return `about ${minutes} minutes`;
   return `about ${Math.round(minutes / 60)} hours`;
+}
+
+/** A Lightning report's status in the on-chain report vocabulary, plus its list chip. */
+export const LIGHTNING_REPORT_STATUS: Record<
+  LightningReportStatus,
+  { swapStatus: SwapStatus; chip: "success" | "primary" | "warning" | "danger"; label: string }
+> = {
+  finished: { swapStatus: "success", chip: "success", label: "Success" },
+  pending: { swapStatus: "interrupted", chip: "primary", label: "Settling" },
+  refunded: { swapStatus: "recovered", chip: "warning", label: "Refunded" },
+  failed: { swapStatus: "failed", chip: "danger", label: "Failed" },
+};
+
+export function parsePositiveSats(input: string): number | null {
+  const text = input.trim();
+  if (!/^(?:\d+|\d{1,3}([,_ ])\d{3}(?:\1\d{3})*)$/.test(text)) return null;
+  const amount = Number(text.replace(/[,_ ]/g, ""));
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }

@@ -351,7 +351,7 @@ export function DeniabilityCard({ swapId, proof, verify }: {
   }
 
   return (
-    <SectionCard title="Deniability Proof">
+    <SectionCard title="Deniability proof">
       {proof ? (
         <>
           <div className="flex items-center gap-2.5">

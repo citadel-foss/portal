@@ -1,11 +1,13 @@
-import { ArrowRight, Check, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Eye, EyeOff } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link, type LinkProps } from "react-router-dom";
 import type { FeeEstimate } from "../../api/types";
 import { chosenFeeRate, FEE_TIERS, MAX_FEE_RATE, type FeeChoice } from "../../lib/fee-rate";
 import { formatFeeRate } from "../../lib/wallet-format";
 import {
+  useEffect,
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -64,6 +66,113 @@ export function Button({
       {children}
       {arrow && !loading && <ArrowRight size={15} strokeWidth={2} />}
     </button>
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  description: string;
+  onSelect?: () => void;
+  /** Shown greyed out with this tag in place of being selectable. */
+  unavailable?: string;
+}
+
+const MENU_WIDTH = 288;
+
+/** A button that opens a short list of variants of its action, each with what it does. */
+export function MenuButton({
+  label,
+  icon,
+  items,
+  variant = "primary",
+  size = "md",
+  up = false,
+}: {
+  label: string;
+  icon?: ReactNode;
+  items: MenuItem[];
+  variant?: Variant;
+  size?: Size;
+  /** Opens above the button, for one at the bottom of a card that would clip the list. */
+  up?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  // Right-aligned unless that would run off the left edge, as when a narrow layout wraps the
+  // button to the start of its row.
+  const [alignLeft, setAlignLeft] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="relative inline-flex">
+      <Button
+        variant={variant}
+        size={size}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => {
+          setAlignLeft((root.current?.getBoundingClientRect().right ?? Infinity) < MENU_WIDTH + 16);
+          setOpen((v) => !v);
+        }}
+      >
+        {icon}
+        {label}
+        <ChevronDown size={14} strokeWidth={2.2} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+      </Button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          className={`absolute z-30 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-card border border-line-strong bg-bg py-1 shadow-lg ${
+            alignLeft ? "left-0" : "right-0"
+          } ${up ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]"}`}
+          style={{ width: MENU_WIDTH }}
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              disabled={!!item.unavailable}
+              onClick={() => {
+                setOpen(false);
+                item.onSelect?.();
+              }}
+              className="flex flex-col gap-0.5 px-3.5 py-2.5 text-left outline-none enabled:hover:bg-[var(--color-hover)] enabled:focus-visible:bg-[var(--color-hover)] disabled:cursor-not-allowed"
+            >
+              <span className="flex items-center gap-2">
+                <span className={`text-[12.5px] font-semibold ${item.unavailable ? "text-subtle" : "text-foreground"}`}>
+                  {item.label}
+                </span>
+                {item.unavailable && (
+                  <span className="rounded-pill border border-line px-1.5 font-mono text-[9.5px] uppercase tracking-wide text-subtle">
+                    {item.unavailable}
+                  </span>
+                )}
+              </span>
+              <span className="text-[11.5px] leading-snug text-subtle">{item.description}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -496,6 +605,7 @@ export function SegmentedToggle<T extends string>({
   onChange,
   options,
   subdued = false,
+  compact = false,
 }: {
   groupId: string;
   value: T;
@@ -508,10 +618,11 @@ export function SegmentedToggle<T extends string>({
     suffix?: ReactNode;
   }[];
   subdued?: boolean;
+  compact?: boolean;
 }) {
   // No track fill: the page shows straight through, and only the active option is painted.
   return (
-    <div className="inline-flex items-center gap-1 rounded-full p-1">
+    <div className={`inline-flex items-center rounded-full ${compact ? "gap-0.5 p-0.5" : "gap-1 p-1"}`}>
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -519,7 +630,9 @@ export function SegmentedToggle<T extends string>({
           disabled={opt.disabled}
           onClick={() => onChange(opt.value)}
           title={opt.title}
-          className={`relative flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-full px-3.5 text-[11.5px] font-medium outline-none transition-colors focus-visible:shadow-ring active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`relative flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-full font-medium outline-none transition-colors focus-visible:shadow-ring active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40 ${
+            compact ? "px-2 text-[11px]" : "px-2 text-[11.5px] sm:px-3.5"
+          } ${
             value === opt.value
               ? "text-primary"
               : "text-muted hover:text-foreground"
@@ -547,18 +660,21 @@ export function SortToggle<T extends string>({
   sortDir,
   onChange,
   options,
+  compact = false,
 }: {
   groupId: string;
   sortKey: T;
   sortDir: Record<T, "asc" | "desc">;
   onChange: (key: T) => void;
   options: { key: T; label: string }[];
+  compact?: boolean;
 }) {
   return (
     <SegmentedToggle
       groupId={groupId}
       value={sortKey}
       onChange={onChange}
+      compact={compact}
       options={options.map((opt) => ({
         value: opt.key,
         label: opt.label,

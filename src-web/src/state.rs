@@ -54,6 +54,8 @@ impl WebState {
         crate::commands::Ctx {
             rt: self.runtime.clone(),
             session: caller.session.clone(),
+            run: None,
+            wallet: None,
         }
     }
 

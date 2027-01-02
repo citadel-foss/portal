@@ -91,7 +91,7 @@ export function SwapReportPage() {
       <div className="grid h-full place-items-center gap-3 text-center">
         <p className="text-[13px] text-subtle">No report found for this swap.</p>
         <Button variant="secondary" onClick={() => navigate("/swap/reports")}>
-          Back to Swap Reports
+          Back to swap reports
         </Button>
       </div>
     );
@@ -105,7 +105,7 @@ export function SwapReportPage() {
     <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
       <ReportHeader
         backTo="/swap/reports"
-        backLabel="Back to Swap Reports"
+        backLabel="Back to swap reports"
         swapId={report.swapId}
         status={report.status}
         action={
@@ -141,7 +141,7 @@ export function SwapReportPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.3fr)_1fr]">
         <div className="flex flex-col gap-4">
           <ReportHero
-            label={isFailure ? "Attempted Amount" : "Amount Swapped"}
+            label={isFailure ? "Attempted amount" : "Amount swapped"}
             amountSats={report.outgoingAmountSats}
             // The settled figure, measured on-chain. The swap screen can only ever quote the
             // pre-swap ceiling, so this is the first place the real number exists.
@@ -233,7 +233,7 @@ export function SwapReportPage() {
         </div>
 
         <div className="flex flex-col gap-4">
-          <SectionCard title="Fee Details">
+          <SectionCard title="Fee details">
             <Row label="Received">
               <SatsAmount sats={report.receivedAmountSats} />
             </Row>
@@ -256,7 +256,7 @@ export function SwapReportPage() {
             </div>
           </SectionCard>
 
-          <SectionCard title={`Swap Partners (${report.routersCount})`}>
+          <SectionCard title={`Swap partners (${report.routersCount})`}>
             {report.routerAddresses.length === 0 && <p className="text-[12px] text-subtle">No routers recorded.</p>}
             {report.routerAddresses.map((address, i) => {
               const fee = report.routerFeeInfo.find((m) => m.routerIndex === i) ?? report.routerFeeInfo[i];
@@ -335,7 +335,7 @@ export function SwapReportPage() {
                   </Row>
                   <Row label="Locktime height">Block {formatNumber(bond.bondLocktimeHeight)}</Row>
                   <Row label="Status">{bond.bondIsSpent ? "Spent" : "Unspent"}</Row>
-                  <TxidRow label="Bond Transaction" txid={bond.bondTxid} />
+                  <TxidRow label="Bond transaction" txid={bond.bondTxid} />
                 </div>
               ) : (
                 <p className="mt-2 text-[12px] text-subtle">

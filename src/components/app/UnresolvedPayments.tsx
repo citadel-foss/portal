@@ -1,8 +1,11 @@
 import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { UnresolvedOperation } from "../../api/host-contract";
+import { operations } from "../../platform";
 import { Button } from "../ui/inputs";
 import { Identifier, Notice, SatsAmount } from "../ui/display";
 import { formatRelativeTime } from "../../lib/wallet-format";
+import { useToastStore } from "../../store/toast";
 import { spendingBlocked, useUnresolvedStore } from "../../store/unresolved";
 
 /**
@@ -84,6 +87,90 @@ export function UnresolvedPayments({ verb }: { verb: "sending" | "swapping" }) {
             </div>
           );
         })}
+      </div>
+    </Notice>
+  );
+}
+
+const ROUTER_SPEND_LABELS: Record<string, string> = {
+  send_maker_to_address: "Send",
+  fund_maker_node: "Move to Lightning node",
+  sweep_maker_node: "Move to router wallet",
+  open_maker_channel: "Channel open",
+};
+
+/**
+ * The router's counterpart: an unresolved send, node funding, node sweep or channel open
+ * holds up that router's next one, and only the owner can say what happened to it.
+ */
+export function RouterUnresolvedPayments({ routerId }: { routerId: string }) {
+  const [blocking, setBlocking] = useState<UnresolvedOperation[]>([]);
+  const [stale, setStale] = useState(false);
+  const [working, setWorking] = useState<string | null>(null);
+  const pushFailure = useToastStore((s) => s.pushFailure);
+
+  const refresh = useCallback(async () => {
+    // A failed read is not an empty list: dropping the blockers would hide a held spend.
+    try {
+      setBlocking(await operations.blocking(routerId));
+      setStale(false);
+    } catch {
+      setStale(true);
+    }
+  }, [routerId]);
+
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), 60_000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  if (blocking.length === 0) return null;
+
+  return (
+    <Notice tone="warning" icon={<AlertTriangle size={16} strokeWidth={2} />} className="mt-4">
+      <div className="flex flex-col gap-3">
+        <p>
+          {blocking.length === 1 ? "An earlier payment from this router has" : `${blocking.length} earlier payments from this router have`}{" "}
+          not been confirmed, so sending, moving funds to or from the Lightning node, and opening
+          channels are paused. Retrying now could send the same funds twice.
+        </p>
+        {stale && (
+          <span className="text-[11.5px] text-subtle">
+            Portal could not refresh this list. It retries every minute.
+          </span>
+        )}
+        {blocking.map((op) => (
+          <div key={op.operationId} className="flex flex-col gap-2 border-t border-line pt-3">
+            <span className="text-[12.5px] text-foreground">
+              {ROUTER_SPEND_LABELS[op.kind] ?? "Payment"}
+              {op.request?.amountSats != null && (
+                <> of <SatsAmount sats={op.request.amountSats} /></>
+              )}
+              {op.request?.address && <> to <Identifier value={op.request.address} /></>}
+              {" · "}
+              {formatRelativeTime(op.createdAt)}
+            </span>
+            <span className="text-[11.5px] text-subtle">
+              Before you continue, check the router wallet, the Lightning node wallet and the
+              channel list to see whether it went through.
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={working === op.operationId}
+              onClick={() => {
+                setWorking(op.operationId);
+                void operations
+                  .acknowledge(op.operationId)
+                  .then(refresh, (e) => pushFailure(e, "Could not allow a retry."))
+                  .finally(() => setWorking(null));
+              }}
+            >
+              It did not go through. Allow a retry
+            </Button>
+          </div>
+        ))}
       </div>
     </Notice>
   );

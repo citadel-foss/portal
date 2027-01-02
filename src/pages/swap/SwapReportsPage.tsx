@@ -1,19 +1,22 @@
-import { RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { getRecoveryStatus, listSwapReports } from "../../api/commands";
-import type { SwapReportSummary, SwapStatus } from "../../api/types";
+import { RefreshCw, Zap } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { getRecoveryStatus, listLightningSwapReports, listSwapReports } from "../../api/commands";
+import { subscribe } from "../../api/transport";
+import type { LightningSwapReport, SwapReportSummary, SwapStatus } from "../../api/types";
 import { BackButton, Card, Identifier, SatsAmount, StatStrip, StatusChip } from "../../components/ui/display";
 import { SegmentedToggle, SortToggle } from "../../components/ui/inputs";
 import {
   formatBlockWait,
   formatDuration,
   formatRelativeTime,
+  LIGHTNING_REPORT_STATUS,
   swapStatusPresentation,
 } from "../../lib/wallet-format";
 import { useToastStore } from "../../store/toast";
 import { swapReportLink } from "../../components/ui/report";
 
+type ReportMode = "onchain" | "lightning";
 type StatusFilter = "all" | "success" | "failed";
 type SortField = "time" | "amount";
 
@@ -36,8 +39,15 @@ const STATUS_TONE: Record<SwapStatus, "success" | "warning" | "danger"> = {
 };
 
 export function SwapReportsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode: ReportMode = searchParams.get("mode") === "lightning" ? "lightning" : "onchain";
+  const setMode = (next: ReportMode) =>
+    setSearchParams(next === "lightning" ? { mode: "lightning" } : {}, { replace: true });
+
   const pushFailure = useToastStore((s) => s.pushFailure);
   const [reports, setReports] = useState<SwapReportSummary[] | null>(null);
+  const [lnError, setLnError] = useState(false);
+  const [lnReports, setLnReports] = useState<LightningSwapReport[] | null>(null);
   const [blocksLeft, setBlocksLeft] = useState<number | undefined>(undefined);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortField, setSortField] = useState<SortField>("time");
@@ -64,6 +74,42 @@ export function SwapReportsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Loads overlap (mount, events, the poll); only the latest may land.
+  const lnSeq = useRef(0);
+  const loadLnReports = useCallback(async () => {
+    const seq = ++lnSeq.current;
+    try {
+      const next = await listLightningSwapReports();
+      if (seq === lnSeq.current) {
+        setLnReports(next);
+        setLnError(false);
+      }
+    } catch {
+      if (seq === lnSeq.current) setLnError(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLnReports();
+    // Failed too: a swap that fails after funding saves a pending report and emits only that.
+    const listeners = ["ln-swap://finished", "ln-swap://settling", "ln-swap://failed", "ln-swap://updated"].map(
+      (event) => subscribe<unknown>(event, () => void loadLnReports()),
+    );
+    return () => {
+      lnSeq.current++;
+      for (const listener of listeners) void listener.then((stop) => stop());
+    };
+  }, [loadLnReports]);
+
+  // Also after a failed read: a refresh an event triggered can fail, and recovery does not
+  // repeat the event.
+  const lnPoll = lnError || (lnReports?.some((r) => r.status === "pending") ?? false);
+  useEffect(() => {
+    if (!lnPoll) return;
+    const timer = setInterval(() => void loadLnReports(), 30_000);
+    return () => clearInterval(timer);
+  }, [lnPoll, loadLnReports]);
+
   const filtered = useMemo(() => {
     const rows = (reports ?? []).filter((r) =>
       statusFilter === "all"
@@ -89,17 +135,146 @@ export function SwapReportsPage() {
     return { total: all.length, unsuccessful, totalVolume, totalFees };
   }, [reports]);
 
+  const lnSorted = useMemo(() => {
+    const sorted = [...(lnReports ?? [])];
+    const dir = sortDir[sortField] === "asc" ? 1 : -1;
+    if (sortField === "time") sorted.sort((a, b) => (a.completedAt - b.completedAt) * dir);
+    else sorted.sort((a, b) => ((a.sentSats ?? 0) - (b.sentSats ?? 0)) * dir);
+    return sorted;
+  }, [lnReports, sortField, sortDir]);
+
+  const lnStats = useMemo(() => {
+    const all = (lnReports ?? []).filter((r) => r.status === "finished");
+    // A total with an unknown part in it is unknown, not a smaller number.
+    const totalVolume = all.some((r) => r.sentSats === null)
+      ? null
+      : all.reduce((sum, r) => sum + (r.sentSats ?? 0), 0);
+    const totalFees = all.some((r) => r.firstFeeSats === null || r.secondFeeSats === null)
+      ? null
+      : all.reduce((sum, r) => sum + (r.firstFeeSats ?? 0) + (r.secondFeeSats ?? 0), 0);
+    return { total: all.length, totalVolume, totalFees };
+  }, [lnReports]);
+
   return (
     <div className="h-full overflow-y-auto px-8 pb-8 pt-2">
-      <div className="flex shrink-0 items-center gap-3 pb-4">
-        <BackButton to="/swap" label="Back to Swap" />
-        <div>
-          <h1 className="font-header text-[26px] font-bold text-foreground">Swap Reports</h1>
-          <p className="mt-1 text-[13.5px] text-muted">History of past swaps for this wallet.</p>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 pb-4">
+        <div className="flex items-center gap-3">
+          <BackButton to="/swap" label="Back to Swap" />
+          <div>
+            <h1 className="font-header text-[26px] font-bold text-foreground">Swap Reports</h1>
+            <p className="mt-1 text-[13.5px] text-muted">History of past swaps for this wallet.</p>
+          </div>
         </div>
+        <SegmentedToggle
+          groupId="reports-mode"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "onchain", label: "On-chain" },
+            { value: "lightning", label: "Lightning" },
+          ]}
+        />
       </div>
 
-      {reports === null ? (
+      {mode === "lightning" ? (
+        // A failed refresh keeps the rows already shown.
+        lnError && lnReports === null ? (
+          <p className="py-8 text-center text-[13px] text-warning">Could not read Lightning reports.</p>
+        ) : lnReports === null ? (
+          <div className="grid flex-1 place-items-center gap-2.5 text-center text-[13px] text-subtle">
+            <RefreshCw size={28} strokeWidth={1.6} className="animate-spin text-primary" />
+            <span>Loading Lightning swap reports…</span>
+          </div>
+        ) : (
+        <>
+          <StatStrip
+            className="shrink-0"
+            items={[
+              { label: "Completed swaps", value: String(lnStats.total) },
+              {
+                label: "Total volume",
+                value: lnStats.totalVolume === null ? "Unknown" : <SatsAmount sats={lnStats.totalVolume} />,
+                tone: "primary",
+              },
+              {
+                label: "Router fees",
+                value: lnStats.totalFees === null ? "Unknown" : <SatsAmount sats={lnStats.totalFees} />,
+              },
+            ]}
+          />
+
+          <Card className="mt-4 flex shrink-0 flex-wrap items-center justify-end gap-3 border-line-strong px-4 py-3">
+            <SortToggle
+              groupId="ln-reports-sort"
+              sortKey={sortField}
+              sortDir={sortDir}
+              onChange={toggleSort}
+              options={[
+                { key: "time", label: "Newest" },
+                { key: "amount", label: "Amount" },
+              ]}
+            />
+          </Card>
+
+          <Card className="mt-4 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
+              <span />
+              <span>Swap ID</span>
+              <span className="max-sm:hidden">When</span>
+              <span className="max-sm:hidden">Duration</span>
+              <span>Amount sent</span>
+              <span className="max-sm:hidden">Routers</span>
+              <span>Fee</span>
+            </div>
+            <div className="flex flex-1 flex-col divide-y divide-line overflow-y-auto">
+              {lnSorted.length === 0 && (
+                <p className="px-4.5 py-8 text-center text-[13px] text-subtle">
+                  No Lightning swap reports yet.
+                </p>
+              )}
+              {lnSorted.map((r) => {
+                const fee = r.firstFeeSats === null || r.secondFeeSats === null ? null : r.firstFeeSats + r.secondFeeSats;
+                const status = LIGHTNING_REPORT_STATUS[r.status];
+                return (
+                  <Link
+                    key={r.swapId}
+                    to={`/swap/reports/lightning/${encodeURIComponent(r.swapId)}`}
+                    className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200 hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-primary)_45%,transparent)]"
+                  >
+                    <StatusChip tone={status.chip} shape="tile" className="h-[34px] w-[34px] justify-center px-0">
+                      <Zap size={16} strokeWidth={2} />
+                    </StatusChip>
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted max-sm:truncate" />
+                      <StatusChip tone={status.chip} className="self-start">{status.label}</StatusChip>
+                    </span>
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
+                      {formatRelativeTime(r.completedAt)}
+                    </span>
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
+                      {formatDuration(r.durationSeconds)}
+                    </span>
+                    {r.sentSats === null ? (
+                      <span className="font-mono text-[12px] text-subtle">Unknown</span>
+                    ) : (
+                      <SatsAmount sats={r.sentSats} className="text-[12.5px] font-semibold text-foreground" />
+                    )}
+                    <span className="font-mono text-[12px] text-foreground max-sm:hidden">
+                      {new Set([r.firstRouter, r.secondRouter].filter(Boolean)).size}
+                    </span>
+                    {fee === null ? (
+                      <span className="font-mono text-[12px] text-subtle">Unknown</span>
+                    ) : (
+                      <SatsAmount sats={fee} className="text-[12px] text-warning" />
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </Card>
+        </>
+        )
+      ) : reports === null ? (
         <div className="grid flex-1 place-items-center gap-2.5 text-center text-[13px] text-subtle">
           <RefreshCw size={28} strokeWidth={1.6} className="animate-spin text-primary" />
           <span>Loading swap reports…</span>
@@ -144,13 +319,13 @@ export function SwapReportsPage() {
           </Card>
 
           <Card className="mt-4 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
-            <div className="grid grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] gap-3 border-b border-line px-4.5 py-3 font-mono text-[10.5px] uppercase tracking-[0.18em] text-subtle">
               <span />
               <span>Swap ID</span>
-              <span>When</span>
-              <span>Duration</span>
+              <span className="max-sm:hidden">When</span>
+              <span className="max-sm:hidden">Duration</span>
               <span>Amount</span>
-              <span>Routers</span>
+              <span className="max-sm:hidden">Routers</span>
               <span>Fee</span>
             </div>
             <div className="flex flex-1 flex-col divide-y divide-line overflow-y-auto">
@@ -165,15 +340,15 @@ export function SwapReportsPage() {
                   <>
                     <StatusChip tone={STATUS_TONE[r.status]} shape="tile" className="h-[34px] w-[34px] justify-center px-0"><Icon size={17} strokeWidth={2} /></StatusChip>
                     <span className="flex min-w-0 flex-col gap-1">
-                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted" />
+                      <Identifier value={r.swapId} className="text-[12px] leading-[1.45] text-muted max-sm:truncate" />
                       <StatusChip tone={STATUS_TONE[r.status] ?? "warning"} className="self-start">{STATUS_LABEL[r.status] ?? rawStatusLabel}</StatusChip>
                     </span>
-                    <span className="font-mono text-[11.5px] text-subtle">
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {r.endTimestamp === undefined
                         ? `started ${formatRelativeTime(r.startTimestamp)}`
                         : formatRelativeTime(r.endTimestamp)}
                     </span>
-                    <span className="font-mono text-[11.5px] text-subtle">
+                    <span className="font-mono text-[11.5px] text-subtle max-sm:hidden">
                       {r.endTimestamp !== undefined ? (
                         formatDuration(r.endTimestamp - r.startTimestamp)
                       ) : r.status === "interrupted" && blocksLeft !== undefined ? (
@@ -187,7 +362,7 @@ export function SwapReportsPage() {
                       )}
                     </span>
                     <SatsAmount sats={r.outgoingAmountSats} className="text-[12.5px] font-semibold text-foreground" />
-                    <span className="font-mono text-[12px] text-foreground">{r.routersCount}</span>
+                    <span className="font-mono text-[12px] text-foreground max-sm:hidden">{r.routersCount}</span>
                     {r.reported ? (
                       <SatsAmount sats={r.feePaidSats} className="text-[12px] text-warning" />
                     ) : (
@@ -196,7 +371,7 @@ export function SwapReportsPage() {
                   </>
                 );
                 const grid =
-                  "grid grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200";
+                  "grid grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_1.3fr_0.9fr_0.7fr_0.9fr_0.6fr_0.9fr] items-center gap-3 px-4.5 py-3 text-left outline-none transition-colors duration-200";
                 const interactive =
                   "cursor-pointer hover:bg-[var(--color-hover)] focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-primary)_45%,transparent)]";
                 const target = swapReportLink(r);

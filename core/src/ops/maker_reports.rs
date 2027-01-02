@@ -58,8 +58,8 @@ pub async fn list_maker_swap_reports(
         })
         .collect();
     reports.sort_by(|a, b| {
-        b.start_timestamp
-            .cmp(&a.start_timestamp)
+        b.end_timestamp
+            .cmp(&a.end_timestamp)
             .then_with(|| a.swap_id.cmp(&b.swap_id))
     });
     Ok(reports)

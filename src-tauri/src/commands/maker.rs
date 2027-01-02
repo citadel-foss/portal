@@ -78,7 +78,7 @@ pub async fn stop_maker(
     state: tauri::State<'_, Arc<AppState>>,
     router_id: String,
 ) -> Result<(), AppError> {
-    maker::stop_maker(&state, router_id).await
+    maker::stop_maker(&state, router_id, None).await
 }
 
 #[tauri::command]

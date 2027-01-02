@@ -3,9 +3,12 @@
 
 pub mod blocklist;
 pub mod chain_backend;
+pub mod lightning;
 pub mod maker;
+pub mod maker_lightning;
 pub mod maker_wallet;
 pub mod taker_journal;
+pub mod taker_lightning;
 pub mod taker_swap;
 pub mod taker_wallet;
 pub mod logs;

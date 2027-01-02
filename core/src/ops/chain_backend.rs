@@ -451,7 +451,7 @@ pub(crate) fn describe(config: &ChainBackendConfig) -> String {
 
 pub(crate) async fn preflight_active(
     taker: &crate::state::TakerInstance,
-) -> Result<String, AppError> {
+) -> Result<(String, Option<String>), AppError> {
     let config = taker.chain_backend.clone();
     let socks_port = Some(taker.socks_port);
     let route_fingerprint = fingerprint(&config, socks_port);
@@ -466,7 +466,7 @@ pub(crate) async fn preflight_active(
                 .unwrap_or_else(|| "active chain backend preflight failed".to_string()),
         ));
     }
-    Ok(route_fingerprint)
+    Ok((route_fingerprint, status.chain))
 }
 
 fn to_view(config: ChainBackendConfig) -> ChainBackendView {

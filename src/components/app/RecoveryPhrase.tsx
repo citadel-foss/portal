@@ -71,14 +71,17 @@ function RecoveryPhrasePanel({
 
   // Bumped on every departure and on unmount, so a reveal still in flight when the user leaves
   // or closes is dropped rather than shown, and never turns protection on with nothing to undo it.
+  // Only active while the words themselves are on screen; the confirmation step hides them and
+  // shouldn't lose progress when the user switches windows to check their notes.
   const departures = useRef(0);
   const shown = words !== null;
-  const shownRef = useRef(shown);
-  shownRef.current = shown;
+  const wordsVisible = shown && checking === null;
+  const wordsVisibleRef = useRef(wordsVisible);
+  wordsVisibleRef.current = wordsVisible;
   useEffect(() => {
     const away = () => {
       departures.current += 1;
-      if (shownRef.current) hide("Hidden when you left the window.");
+      if (wordsVisibleRef.current) hide("Hidden when you left the window.");
     };
     const onVisibility = () => document.visibilityState === "hidden" && away();
     document.addEventListener("visibilitychange", onVisibility);
@@ -91,10 +94,16 @@ function RecoveryPhrasePanel({
   }, []);
 
   useEffect(() => {
-    if (!shown) return;
+    if (!wordsVisible) return;
     const timer = setTimeout(() => hide("Hidden after two minutes."), HIDE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [wordsVisible]);
+
+  // Keep screen protection active while the phrase is in state, including across the 3-word
+  // check and "Show the words again", and release it once the phrase is cleared.
+  useEffect(() => {
+    if (!shown) return;
     return () => {
-      clearTimeout(timer);
       void protectScreen(false).catch(() => {});
     };
   }, [shown]);

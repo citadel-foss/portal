@@ -13,7 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   estimateSwapFunding,
   getBtcPrice,
@@ -66,6 +66,7 @@ import { NowPanel, Vitals } from "./circuit/panels";
 import { useSwapCircuit } from "./circuit/useSwapCircuit";
 import { RecoveryCard, SwapReportsCard } from "./SwapSideCards";
 import { RouteBuilder } from "./RouteBuilder";
+import { LightningRoutedSwap } from "./LightningRoutedSwap";
 import { estimateRouterFee, estimateRouteRouterFees } from "../../lib/market-format";
 import { classifySpendType, formatDuration, formatNumber, formatUnitAmount, type Unit, useUnitAmount } from "../../lib/wallet-format";
 import { RECOVERY_UI_ENABLED } from "../../store/recovery";
@@ -134,8 +135,16 @@ function Elapsed({
   return <>{elapsedLabel(startedAt)}</>;
 }
 
+type SwapMode = "coinswap" | "lightning";
+const SWAP_MODES: { value: SwapMode; label: string }[] = [
+  { value: "coinswap", label: "Coinswap" },
+  { value: "lightning", label: "Lightning swap" },
+];
+
 export function SwapPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const swapMode: SwapMode = searchParams.get("mode") === "lightning" ? "lightning" : "coinswap";
   const pushToast = useToastStore((s) => s.push);
   const walletSyncStatus = useWalletCacheStore((s) => s.syncStatus);
   const walletSyncError = useWalletCacheStore((s) => s.syncError);
@@ -488,8 +497,8 @@ export function SwapPage() {
     () =>
       routers.filter((m) => {
         if (!m.offer) return false;
-        // No features yet means the router hasn't said; the crate checks again when it connects.
-        return m.features.length === 0 || m.features.includes(protocol);
+        if (protocol === "legacy") return !m.features.length || m.features.includes("legacy");
+        return m.features.includes("taproot") && m.features.includes("taproot-sized-hashlock");
       }),
     [routers, protocol],
   );
@@ -717,7 +726,11 @@ export function SwapPage() {
       list.push("Enter the address this swap should pay.");
     if (effectiveRouterCount < 1) list.push("Choose at least one router.");
     if (compatibleRouters.length === 0) {
-      list.push(`No compatible ${protocol} routers found in the offerbook.`);
+      list.push(protocol === "taproot"
+        ? "No routers advertise the required Taproot hashlock checks. Refresh the offerbook or select Legacy."
+        : "No compatible legacy routers found in the offerbook.");
+    } else if (manualRouters && selectedRouters.some((address) => !compatibleRouters.some((m) => m.address === address))) {
+      list.push("A pinned router is no longer compatible. Choose your routers again.");
     } else if (!manualRouters && effectiveRouterCount > compatibleRouters.length) {
       list.push(
         `Only ${compatibleRouters.length} compatible router${compatibleRouters.length === 1 ? "" : "s"} available for ${effectiveRouterCount} hops.`,
@@ -1209,7 +1222,7 @@ export function SwapPage() {
                       navigate(`/swap/reports/${encodeURIComponent(swapId)}`)
                     }
                   >
-                    View Report
+                    View report
                   </Button>
                 )}
               </div>
@@ -1226,18 +1239,39 @@ export function SwapPage() {
     );
   }
 
+  const swapHeader = (
+    <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 pb-4">
+      <div>
+        <h1 className="font-header text-[26px] font-bold text-foreground">
+          Swap
+        </h1>
+        <p className="mt-1 text-[13.5px] text-muted">
+          {swapMode === "coinswap"
+            ? "Route a private Bitcoin swap through multiple routers over Tor."
+            : "Swap on-chain bitcoin privately through two routers, using Lightning in the middle."}
+        </p>
+      </div>
+      <SegmentedToggle
+        groupId="swap-mode"
+        value={swapMode}
+        onChange={(next) => setSearchParams(next === "coinswap" ? {} : { mode: next }, { replace: true })}
+        options={SWAP_MODES}
+      />
+    </div>
+  );
+
+  if (swapMode === "lightning") {
+    return (
+      <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
+        {swapHeader}
+        <LightningRoutedSwap />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
-      <div className="flex shrink-0 items-start justify-between gap-3 pb-4">
-        <div>
-          <h1 className="font-header text-[26px] font-bold text-foreground">
-            Initiate Swap
-          </h1>
-          <p className="mt-1 text-[13.5px] text-muted">
-            Route a private Bitcoin swap through multiple routers over Tor.
-          </p>
-        </div>
-      </div>
+      {swapHeader}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card className="flex flex-col gap-5 border-line-strong p-6">
@@ -1251,7 +1285,7 @@ export function SwapPage() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto]">
               <TextField
                 label="Amount"
                 inputMode="decimal"
@@ -1340,7 +1374,11 @@ export function SwapPage() {
             <SegmentedToggle
               groupId="swap-protocol"
               value={protocol}
-              onChange={setProtocol}
+              onChange={(next) => {
+                if (next === protocol) return;
+                setProtocol(next);
+                setSelectedRouters([]);
+              }}
               options={[
                 { value: "taproot", label: "Taproot" },
                 { value: "legacy", label: "Legacy" },
@@ -1647,7 +1685,7 @@ export function SwapPage() {
           <Card className="flex flex-col gap-3 border-line-strong p-5">
             <div className="flex items-center justify-between">
               <h3 className="font-header text-[14px] font-bold text-foreground">
-                Swap Summary
+                Swap summary
               </h3>
               {quoteStatus && (
                 <span className="rounded-pill border border-primary/35 bg-primary/[0.08] px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest text-primary">

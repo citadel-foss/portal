@@ -2,8 +2,9 @@
 //! the inventory does not carry cannot reach core no matter what a body contains.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Weak};
 
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -431,12 +432,44 @@ async fn durable(
         })?
         .to_string();
 
-    // Admission holds a spend back only for its own wallet: a payment stuck on one wallet
-    // cannot double-spend another wallet's coins.
-    let wallet_id = state
-        .runtime
-        .wallet_of(&caller.session)
-        .map(|dir| dir.display().to_string());
+    // Admission holds a spend back only for its own coins: a payment stuck on one wallet or
+    // router cannot double-spend another's. Routers are shared across sessions, so their
+    // operations are keyed by router, not by the caller's wallet: a session ending must not hide
+    // the outcome of a payment the router may still make.
+    let router_id = if ROUTER_SPENDS.contains(&name) || ROUTER_RUN_OPS.contains(&name) {
+        let router_id = args
+            .get("routerId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    AppError::new(ErrorCode::InvalidInput, "routerId is required"),
+                )
+            })?;
+        Some(router_id.to_string())
+    } else {
+        None
+    };
+    let wallet = router_id
+        .is_none()
+        .then(|| state.runtime.wallet_of(&caller.session));
+    let wallet_id = match &router_id {
+        Some(router_id) => Some(portal_core::operations::router_owner(router_id)),
+        None => wallet
+            .clone()
+            .flatten()
+            .map(|dir| dir.display().to_string()),
+    };
+    // The run the request was made against: a stop and restart in between, maybe with new node
+    // settings, must not let it act on the replacement node and its funds. With no run yet, an
+    // empty `Weak` matches none, so one started in between is refused too.
+    let run = router_id.as_deref().map(|router_id| {
+        let makers = state.runtime.makers.lock().unwrap_or_else(|e| e.into_inner());
+        makers
+            .get(router_id)
+            .and_then(|entry| entry.runtime.as_ref())
+            .map_or_else(Weak::new, |runtime| Arc::downgrade(&runtime.server))
+    });
     match state.journal.admit(&key, name, wallet_id, 0, &args)? {
         portal_core::operations::Admission::Replayed(record) => {
             // Not an error: this is the answer the client came back for.
@@ -444,7 +477,9 @@ async fn durable(
                 .into_response())
         }
         portal_core::operations::Admission::Accepted(record) => {
-            let ctx = state.ctx(caller);
+            let mut ctx = state.ctx(caller);
+            ctx.run = run;
+            ctx.wallet = wallet;
             let journal = state.journal.clone();
             let run = operation.run;
             let id = record.operation_id.clone();
@@ -465,16 +500,7 @@ async fn durable(
                     // taken effect before the error stays indeterminate and blocks conflicting
                     // spends until it is settled.
                     Err(error) => {
-                        let settled = matches!(
-                            error.code,
-                            ErrorCode::InvalidInput
-                                | ErrorCode::InsufficientFunds
-                                | ErrorCode::WalletWrongPassword
-                                | ErrorCode::WalletNetworkMismatch
-                                | ErrorCode::WalletOpenElsewhere
-                                | ErrorCode::NotInitialized
-                                | ErrorCode::RecoveryPhraseNotSaved
-                        );
+                        let settled = definite_failure(operation.name, error.code);
                         let _ = if settled {
                             journal.mark_failed(&id, error)
                         } else {
@@ -492,6 +518,55 @@ async fn durable(
     }
 }
 
+const ROUTER_SPENDS: [&str; 4] = [
+    "send_maker_to_address",
+    "fund_maker_node",
+    "sweep_maker_node",
+    "open_maker_channel",
+];
+
+/// Router operations, beyond its spends, that must act only on the run they were accepted
+/// against.
+const ROUTER_RUN_OPS: [&str; 6] = [
+    "close_maker_channel",
+    "create_maker_lightning_invoice",
+    "get_maker_node_address",
+    "pay_maker_lightning_invoice",
+    "recover_maker_lightning_swaps",
+    "stop_maker",
+];
+
+fn definite_failure(name: &str, code: ErrorCode) -> bool {
+    use ErrorCode::*;
+    match code {
+        InvalidInput
+        | InsufficientFunds
+        | WalletWrongPassword
+        | WalletNetworkMismatch
+        | WalletOpenElsewhere
+        | NotInitialized
+        | RecoveryPhraseNotSaved
+        | LightningPaymentNotSubmitted
+        | LightningNotConfigured
+        | LightningInvalidPeer
+        | LightningInsufficientFunds => true,
+        SwapInProgress | RpcUnreachable => name == "start_lightning_routed_swap",
+        // Refused before anything was signed: the guard is taken before the router wallet is
+        // touched.
+        SensitiveOperationInProgress => {
+            name == "start_lightning_routed_swap" || ROUTER_SPENDS.contains(&name)
+        }
+        // fund_maker_node only returns it from the recheck just before signing.
+        RouterBusy => name == "stop_maker" || name == "fund_maker_node",
+        // Each of these resolves the router's runtime before doing anything else.
+        RouterNotInitialized | RouterNotFound | RouterNotRunning => {
+            ROUTER_SPENDS.contains(&name) || ROUTER_RUN_OPS.contains(&name)
+        }
+        LightningNodeError => name == "fund_maker_node",
+        _ => false,
+    }
+}
+
 /// The wallet whose operations this session may read and settle: one it has actually unlocked,
 /// not merely one it is bound to while waiting on another session's init.
 fn unlocked_wallet_id(state: &WebState, session: &str) -> Option<String> {
@@ -502,16 +577,28 @@ fn unlocked_wallet_id(state: &WebState, session: &str) -> Option<String> {
         .map(|taker| taker.data_dir.display().to_string())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OperationsQuery {
+    /// Asks for the conflicts holding up this router's spends instead of the wallet's.
+    router_id: Option<String>,
+}
+
 async fn operations(
     State(state): State<WebState>,
     headers: HeaderMap,
+    Query(query): Query<OperationsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let caller = authenticate(&state, &headers)?;
     let wallet_id = unlocked_wallet_id(&state, &caller.session);
     let recent = state.journal.recent(100, wallet_id.as_deref());
+    let spender = match query.router_id {
+        Some(router_id) => Some(portal_core::operations::router_owner(&router_id)),
+        None => wallet_id,
+    };
     Ok(Json(json!({
         "operations": recent,
-        "blockingConflicts": state.journal.blocking_conflicts(wallet_id.as_deref()),
+        "blockingConflicts": state.journal.blocking_conflicts(spender.as_deref()),
     })))
 }
 
@@ -575,7 +662,85 @@ async fn operation(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_loopback_origin, throttle_key};
+    use super::{definite_failure, is_loopback_origin, throttle_key, ErrorCode};
+
+    #[test]
+    fn stop_refused_for_inflight_swaps_is_definite() {
+        assert!(definite_failure("stop_maker", ErrorCode::RouterBusy));
+        assert!(!definite_failure("stop_maker", ErrorCode::Internal));
+    }
+
+    #[test]
+    fn a_restarted_router_refuses_every_run_bound_operation_definitely() {
+        for name in super::ROUTER_SPENDS.iter().chain(super::ROUTER_RUN_OPS.iter()) {
+            assert!(definite_failure(name, ErrorCode::RouterNotRunning), "{name}");
+        }
+    }
+
+    /// `Ctx::taker` refuses with this when the session switched wallets after admission.
+    #[test]
+    fn a_switched_wallet_refuses_every_wallet_operation_definitely() {
+        for name in [
+            "get_new_address",
+            "prepare_swap",
+            "recover_swap",
+            "remove_maker",
+            "send_to_address",
+            "start_lightning_routed_swap",
+            "recover_lightning_swaps",
+            "start_swap",
+        ] {
+            assert!(definite_failure(name, ErrorCode::NotInitialized), "{name}");
+        }
+    }
+
+    #[test]
+    fn node_funding_refused_while_the_router_is_busy_is_definite() {
+        assert!(definite_failure("fund_maker_node", ErrorCode::RouterBusy));
+        assert!(!definite_failure("sweep_maker_node", ErrorCode::RouterBusy));
+    }
+
+    #[test]
+    fn payment_preflight_rejections_are_definite_but_submission_errors_are_not() {
+        let pay = "pay_maker_lightning_invoice";
+        for error in [
+            ErrorCode::LightningPaymentNotSubmitted,
+            ErrorCode::LightningNotConfigured,
+            ErrorCode::LightningInsufficientFunds,
+            ErrorCode::RouterNotRunning,
+        ] {
+            assert!(definite_failure(pay, error));
+        }
+        assert!(!definite_failure(pay, ErrorCode::LightningNodeError));
+        assert!(!definite_failure(pay, ErrorCode::Io));
+        for error in [
+            ErrorCode::RouterNotInitialized,
+            ErrorCode::RouterNotFound,
+            ErrorCode::RouterNotRunning,
+            ErrorCode::LightningNodeError,
+        ] {
+            assert!(definite_failure("fund_maker_node", error));
+        }
+        assert!(!definite_failure("fund_maker_node", ErrorCode::Io));
+        for name in super::ROUTER_SPENDS {
+            for error in [
+                ErrorCode::InvalidInput,
+                ErrorCode::SensitiveOperationInProgress,
+                ErrorCode::RouterNotInitialized,
+                ErrorCode::RouterNotFound,
+                ErrorCode::RouterNotRunning,
+            ] {
+                assert!(definite_failure(name, error), "{name} {error:?}");
+            }
+            assert!(!definite_failure(name, ErrorCode::Internal), "{name}");
+        }
+        assert!(!definite_failure("sweep_maker_node", ErrorCode::LightningNodeError));
+        assert!(!definite_failure("open_maker_channel", ErrorCode::LightningNodeError));
+        assert!(!definite_failure(
+            "start_lightning_routed_swap",
+            ErrorCode::ContractsBroadcasted
+        ));
+    }
 
     #[test]
     fn an_ipv6_host_counts_as_one_client() {

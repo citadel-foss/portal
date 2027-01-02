@@ -19,7 +19,8 @@ use crate::ops::maker_settings;
 use crate::security::input::{validate_leaf_name, validate_password};
 use crate::security::operation::{SensitiveOperation, SensitiveOperationGuard};
 use crate::state::{
-    try_lock_makers, AppState, MakerHandle, MakerRuntime, GATE_CLOSED_FOR_SHUTDOWN, GATE_OPEN,
+    try_lock_makers, AppState, MakerHandle, MakerRun, MakerRuntime, GATE_CLOSED_FOR_SHUTDOWN,
+    GATE_OPEN,
 };
 use crate::storage::wallet_path;
 use crate::types::{
@@ -447,7 +448,7 @@ pub async fn init_maker(
     let phrase_unsaved = !crate::ops::taker_wallet::phrase_gate_open(server.wallet.clone()).await;
     if let Err(error) = maker_settings::save(&settings) {
         server.watch_service.shutdown();
-        drop(server);
+        drop_server(server).await;
         abort(&error)?;
         return Err(error);
     }
@@ -455,7 +456,7 @@ pub async fn init_maker(
     // a watch service as a side effect. Creation is registration-only here, so
     // stop that temporary service and reconstruct a fresh runtime on start.
     server.watch_service.shutdown();
-    drop(server);
+    drop_server(server).await;
 
     let network_port = settings.network_port;
     let mut makers = state.makers.lock()?;
@@ -476,6 +477,7 @@ pub async fn init_maker(
         network_port,
         wallet_encrypted: Some(true),
         has_bond: None,
+        lightning_warning: None,
     })
 }
 
@@ -757,7 +759,7 @@ pub async fn start_maker(
         insert_saved_registration(state, persisted_settings.clone())?;
     }
 
-    {
+    let previous = {
         let mut makers = try_lock_makers(&state.makers)?;
         if state.router_gate.load(Ordering::Acquire) != GATE_OPEN {
             return Err(AppError::new(
@@ -785,8 +787,9 @@ pub async fn start_maker(
         entry.phase = MakerPhase::Initializing;
         // A MakerServer owns one-shot watcher/thread-pool services. Never reuse
         // it after a stop or failed run.
-        entry.runtime = None;
-    }
+        entry.runtime.take()
+    };
+    drop_server(previous).await;
     emit_phase(state, &router_id, MakerPhase::Initializing);
 
     let settings = {
@@ -948,89 +951,108 @@ pub async fn start_maker(
         return Err(phrase_not_saved());
     }
 
-    let mut makers = state.makers.lock()?;
-    if state.router_gate.load(Ordering::Acquire) != GATE_OPEN {
-        if let Some(entry) = makers.get_mut(&router_id) {
-            entry.phase = MakerPhase::Stopped;
-        }
-        drop(makers);
-        server.watch_service.shutdown();
-        drop(server);
-        emit_phase(state, &router_id, MakerPhase::Stopped);
-        return Err(AppError::new(ErrorCode::RouterNotRunning, "Portal is shutting down"));
-    }
-    let entry = makers
-        .get_mut(&router_id)
-        .ok_or_else(|| AppError::maker_not_found(&router_id))?;
-    // Another Portal on this machine may have confirmed the phrase since this one last looked.
-    entry.phrase_unsaved = false;
-    entry.runtime = Some(MakerRuntime {
-        server,
-        thread: None,
-        chain_backend: chain_backend::load(session),
-    });
-
-    entry.generation = entry.generation.wrapping_add(1);
-    let generation = entry.generation;
-    let runtime = entry
-        .runtime
-        .as_mut()
-        .ok_or_else(AppError::maker_not_initialized)?;
-    runtime.server.shutdown.store(false, Ordering::Relaxed);
-    runtime
-        .server
-        .is_setup_complete
-        .store(false, Ordering::Relaxed);
-    let server = runtime.server.clone();
-    entry.phase = MakerPhase::Starting;
-
-    let run_state = Arc::clone(state);
-    let run_id = router_id.clone();
-    let run_server = server.clone();
-    let server_thread = thread::Builder::new()
-        .name(format!("maker-{router_id}"))
-        .spawn(move || {
-            let result = start_server(run_server);
-            let phase = match result {
-                Ok(()) => MakerPhase::Stopped,
-                Err(e) => MakerPhase::Failed {
-                    message: format!("{e:?}"),
-                },
-            };
-            let state = &run_state;
-            if let Ok(mut makers) = state.makers.lock() {
-                if let Some(entry) = makers.get_mut(&run_id) {
-                    if entry.generation == generation
-                        && !matches!(entry.phase, MakerPhase::Stopping)
-                    {
-                        entry.phase = phase.clone();
-                        drop(makers);
-                        emit_phase(state, &run_id, phase);
-                    }
-                }
-            };
-        });
-    let server_thread = match server_thread {
-        Ok(thread) => thread,
-        Err(error) => {
-            runtime.server.watch_service.shutdown();
-            entry.phase = MakerPhase::Failed {
-                message: error.to_string(),
-            };
-            entry.runtime = None;
+    let (generation, server, spawned) = {
+        let mut makers = state.makers.lock()?;
+        if state.router_gate.load(Ordering::Acquire) != GATE_OPEN {
+            if let Some(entry) = makers.get_mut(&router_id) {
+                entry.phase = MakerPhase::Stopped;
+            }
             drop(makers);
-            emit_phase(
-                state,
-                &router_id,
-                MakerPhase::Failed {
-                    message: error.to_string(),
-                },
-            );
-            return Err(AppError::internal(error));
+            server.watch_service.shutdown();
+            drop(server);
+            emit_phase(state, &router_id, MakerPhase::Stopped);
+            return Err(AppError::new(ErrorCode::RouterNotRunning, "Portal is shutting down"));
         }
+        let entry = makers
+            .get_mut(&router_id)
+            .ok_or_else(|| AppError::maker_not_found(&router_id))?;
+        // Another Portal on this machine may have confirmed the phrase since this one last looked.
+        entry.phrase_unsaved = false;
+        if server.lightning.is_none()
+            && (entry.settings.ldk_server_url.is_some() || !server.ln_swaps.lock()?.is_empty())
+        {
+            log::warn!("Router {router_id} started without a Lightning connection. Check the node settings and restart the router.");
+        }
+        entry.runtime = Some(MakerRuntime {
+            server,
+            thread: None,
+            chain_backend: chain_backend::load(session),
+            node_unreachable: Default::default(),
+        });
+
+        entry.generation = entry.generation.wrapping_add(1);
+        let generation = entry.generation;
+        let runtime = entry
+            .runtime
+            .as_mut()
+            .ok_or_else(AppError::maker_not_initialized)?;
+        runtime.server.shutdown.store(false, Ordering::Relaxed);
+        runtime
+            .server
+            .is_setup_complete
+            .store(false, Ordering::Relaxed);
+        let server = runtime.server.clone();
+        entry.phase = MakerPhase::Starting;
+
+        let run_state = Arc::clone(state);
+        let run_id = router_id.clone();
+        let run_server = server.clone();
+        let server_thread = thread::Builder::new()
+            .name(format!("maker-{router_id}"))
+            .spawn(move || {
+                let result = start_server(run_server);
+                let phase = match result {
+                    Ok(()) => MakerPhase::Stopped,
+                    Err(e) => MakerPhase::Failed {
+                        message: format!("{e:?}"),
+                    },
+                };
+                let state = &run_state;
+                if let Ok(mut makers) = state.makers.lock() {
+                    if let Some(entry) = makers.get_mut(&run_id) {
+                        if entry.generation == generation
+                            && !matches!(entry.phase, MakerPhase::Stopping)
+                        {
+                            entry.phase = phase.clone();
+                            drop(makers);
+                            emit_phase(state, &run_id, phase);
+                        }
+                    }
+                };
+            });
+        // Scoped rather than dropped, so the guard is visibly not held across the await below.
+        let spawned = match server_thread {
+            Ok(thread) => {
+                runtime.thread = Some(thread);
+                Ok(())
+            }
+            Err(error) => {
+                runtime.server.watch_service.shutdown();
+                // Busy, not Failed, until the server is gone: a retry start reopens the
+                // wallet, which the old server holds until its drop's final save.
+                entry.phase = MakerPhase::Initializing;
+                Err((entry.runtime.take(), error))
+            }
+        };
+        (generation, server, spawned)
     };
-    runtime.thread = Some(server_thread);
-    drop(makers);
+    if let Err((previous, error)) = spawned {
+        drop_server((previous, server)).await;
+        let failed = MakerPhase::Failed {
+            message: error.to_string(),
+        };
+        // Poison must not leave the router busy for good.
+        if let Some(entry) = state
+            .makers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&router_id)
+        {
+            entry.phase = failed.clone();
+        }
+        emit_phase(state, &router_id, failed);
+        return Err(AppError::internal(error));
+    }
     emit_phase(state, &router_id, MakerPhase::Starting);
 
     let watch_state = Arc::clone(state);
@@ -1141,7 +1163,18 @@ fn watch_startup(state: &Arc<AppState>, router_id: &str, generation: u64, server
     }
 }
 
-pub async fn stop_maker(state: &Arc<AppState>, router_id: String) -> Result<(), AppError> {
+/// A router's Lightning backend owns a tokio runtime, and dropping one on an async worker
+/// panics, poisoning whatever lock is held. Awaited, so the wallet is released before any
+/// later open.
+async fn drop_server<T: Send + 'static>(value: T) {
+    let _ = tokio::task::spawn_blocking(move || drop(value)).await;
+}
+
+pub async fn stop_maker(
+    state: &Arc<AppState>,
+    router_id: String,
+    run: Option<&MakerRun>,
+) -> Result<(), AppError> {
     let thread = {
         let mut makers = try_lock_makers(&state.makers)?;
         let entry = makers
@@ -1159,11 +1192,12 @@ pub async fn stop_maker(state: &Arc<AppState>, router_id: String) -> Result<(), 
                 "router is not running",
             ));
         }
-        entry.phase = MakerPhase::Stopping;
+        entry.runtime_of(run)?;
         let runtime = entry
             .runtime
             .as_mut()
             .ok_or_else(AppError::maker_not_initialized)?;
+        entry.phase = MakerPhase::Stopping;
         runtime.server.shutdown.store(true, Ordering::Relaxed);
         runtime.thread.take()
     };
@@ -1176,8 +1210,14 @@ pub async fn stop_maker(state: &Arc<AppState>, router_id: String) -> Result<(), 
     } else {
         Ok(())
     };
+    let previous = state
+        .makers
+        .lock()?
+        .get_mut(&router_id)
+        .and_then(|entry| entry.runtime.take());
+    // Before the phase leaves Stopping, so a start cannot open the wallet the old server holds.
+    drop_server(previous).await;
     if let Some(entry) = state.makers.lock()?.get_mut(&router_id) {
-        entry.runtime = None;
         entry.phase = if join_result.is_ok() {
             MakerPhase::Stopped
         } else {
@@ -1243,8 +1283,34 @@ pub fn get_maker_status(
         ))
         .ok()
     });
+    let unwatched = |count: usize| match count {
+        1 => "1 Lightning swap is".to_string(),
+        n => format!("{n} Lightning swaps are"),
+    };
+    let lightning_warning = match entry.runtime.as_ref() {
+        Some(runtime) if runtime.server.lightning.is_none() => {
+            let count = runtime.server.ln_swaps.lock()?.len();
+            if count > 0 {
+                Some(format!("Lightning is disconnected, and {} not being watched. Reconnect the node and restart the router now.", unwatched(count)))
+            } else if entry.settings.ldk_server_url.is_some() {
+                Some("A Lightning node is configured but not connected. Check the node settings and restart this router.".into())
+            } else {
+                None
+            }
+        }
+        Some(runtime) if runtime.node_unreachable.load(Ordering::Relaxed) => {
+            let count = runtime.server.ln_swaps.lock()?.len();
+            if count > 0 {
+                Some(format!("The Lightning node is not answering, and {} not being watched. Check that the node is running and that this router's node address and API key are right. You can stop the router to fix its settings.", unwatched(count)))
+            } else {
+                Some("The Lightning node is not answering. Check that the node is running and that this router's node address and API key are right.".into())
+            }
+        }
+        _ => None,
+    };
     Ok(MakerStatusDto {
         router_id,
+        lightning_warning,
         phase: entry.phase.clone(),
         running,
         tor_address,
@@ -1581,6 +1647,9 @@ mod tests {
             amount_relative_fee_pct: 0.1,
             time_relative_fee_pct: 0.005,
             data_dir: None,
+            ldk_server_url: None,
+            ldk_api_key_path: None,
+            ldk_tls_cert_path: None,
             restore_selection: None,
             mnemonic: None,
         }

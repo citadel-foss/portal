@@ -81,12 +81,23 @@ pub struct OperationRecord {
 pub fn moves_funds(kind: &str) -> bool {
     matches!(
         kind,
-        "send_to_address" | "send_maker_to_address" | "start_swap"
+        "send_to_address"
+            | "send_maker_to_address"
+            | "fund_maker_node"
+            | "sweep_maker_node"
+            | "open_maker_channel"
+            | "start_swap"
+            | "start_lightning_routed_swap"
     )
 }
 
 fn is_unsettled(record: &OperationRecord) -> bool {
     record.state == OperationState::Indeterminate
+}
+
+/// The owner key of a router's spends. Never a wallet's: those are data-dir paths.
+pub fn router_owner(router_id: &str) -> String {
+    format!("router:{router_id}")
 }
 
 /// A spend from `wallet_id` whose outcome could not be proven: it may already have moved coins,
@@ -95,7 +106,7 @@ fn blocks_spend(record: &OperationRecord, wallet_id: Option<&str>) -> bool {
     moves_funds(&record.kind)
         && is_unsettled(record)
         && !record.acknowledged
-        && belongs_to(record, wallet_id)
+        && spends_from(record, wallet_id)
 }
 
 /// A spend from `wallet_id` still being carried out. A browser that lost track of one (a dropped
@@ -106,7 +117,7 @@ fn spend_running(record: &OperationRecord, wallet_id: Option<&str>) -> bool {
             record.state,
             OperationState::Accepted | OperationState::Running
         )
-        && belongs_to(record, wallet_id)
+        && spends_from(record, wallet_id)
 }
 
 /// Whether a record has outlived its use. Settled ones go after the retention window; an
@@ -425,10 +436,20 @@ impl Journal {
     }
 }
 
-/// Whether a caller on `wallet_id` may see or settle `record`. A record with no wallet recorded
-/// belongs to every caller, as it conflicts with every wallet in `blocking_conflicts`.
-fn belongs_to(record: &OperationRecord, wallet_id: Option<&str>) -> bool {
+/// Whether `record` draws on the same coins as a spend from `wallet_id`. A record with no
+/// owner recorded conflicts with every one, since nothing says which coins it spent.
+fn spends_from(record: &OperationRecord, wallet_id: Option<&str>) -> bool {
     record.wallet_id.is_none() || record.wallet_id.as_deref() == wallet_id
+}
+
+/// Whether a caller on `wallet_id` may see or settle `record`. Routers are not bound to
+/// sessions, so a router's record belongs to every caller, as the router itself does.
+fn belongs_to(record: &OperationRecord, wallet_id: Option<&str>) -> bool {
+    spends_from(record, wallet_id)
+        || record
+            .wallet_id
+            .as_deref()
+            .is_some_and(|owner| owner.starts_with("router:"))
 }
 
 #[cfg(test)]
@@ -556,6 +577,22 @@ mod tests {
     }
 
     #[test]
+    fn router_wallet_spends_conflict_in_both_directions() {
+        for (first, next) in [
+            ("fund_maker_node", "send_maker_to_address"),
+            ("send_maker_to_address", "fund_maker_node"),
+        ] {
+            let j = Journal::default();
+            let id = key();
+            let router = Some(router_owner("r"));
+            j.admit(&id, first, router.clone(), 1, &request()).unwrap();
+            j.mark_indeterminate(&id, AppError::new(ErrorCode::Io, "lost"))
+                .unwrap();
+            assert!(j.admit(&key(), next, router, 1, &request()).is_err());
+        }
+    }
+
+    #[test]
     fn an_unresolved_spend_refuses_the_next_one_until_acknowledged() {
         let j = Journal::default();
         let send = key();
@@ -621,6 +658,63 @@ mod tests {
         assert!(moves_funds("send_to_address"));
         assert!(moves_funds("start_swap"));
         assert!(!moves_funds("init_taker"));
+    }
+
+    /// A lost response to a channel open or a node sweep must not let a retry under a new key
+    /// open a second channel or sweep twice.
+    #[test]
+    fn router_node_spends_are_gated() {
+        assert!(moves_funds("open_maker_channel"));
+        assert!(moves_funds("sweep_maker_node"));
+    }
+
+    /// A stuck router spend holds up that router only, yet any caller can see and settle it:
+    /// routers are not bound to a session's wallet.
+    #[test]
+    fn an_unresolved_router_spend_blocks_only_that_router() {
+        let j = Journal::default();
+        let router = router_owner("r1");
+        let fund = key();
+        j.admit(&fund, "fund_maker_node", Some(router.clone()), 1, &request())
+            .unwrap();
+        j.mark_indeterminate(&fund, AppError::new(ErrorCode::Io, "connection lost"))
+            .unwrap();
+
+        assert_eq!(j.blocking_conflicts(Some(&router)).len(), 1);
+        assert!(j.blocking_conflicts(Some("wallet")).is_empty());
+        assert!(j.blocking_conflicts(Some(&router_owner("r2"))).is_empty());
+        assert!(j
+            .admit(&key(), "send_to_address", Some("wallet".into()), 1, &request())
+            .is_ok());
+        assert!(j
+            .admit(&key(), "open_maker_channel", Some(router_owner("r2")), 1, &request())
+            .is_ok());
+        assert!(j
+            .admit(&key(), "sweep_maker_node", Some(router.clone()), 1, &request())
+            .is_err());
+
+        assert!(j.get_for(&fund, Some("wallet")).is_some());
+        j.acknowledge(&fund, None).unwrap();
+        assert!(j.blocking_conflicts(Some(&router)).is_empty());
+    }
+
+    #[test]
+    fn a_running_router_spend_holds_back_only_that_router() {
+        let j = Journal::default();
+        let router = router_owner("r1");
+        let running = key();
+        j.admit(&running, "open_maker_channel", Some(router.clone()), 1, &request())
+            .unwrap();
+        j.mark_running(&running).unwrap();
+        assert!(j
+            .admit(&key(), "send_to_address", Some("wallet".into()), 1, &request())
+            .is_ok());
+        assert!(j
+            .admit(&key(), "fund_maker_node", Some(router_owner("r2")), 1, &request())
+            .is_ok());
+        assert!(j
+            .admit(&key(), "sweep_maker_node", Some(router), 1, &request())
+            .is_err());
     }
 
     #[test]

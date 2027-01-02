@@ -6,12 +6,13 @@
 //! does not list.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use portal_core::error::{AppError, ErrorCode};
 use portal_core::ops;
-use portal_core::state::{AppState, SessionId, TakerInstance};
+use portal_core::state::{AppState, MakerRun, SessionId, TakerInstance};
 use portal_core::types::*;
 use serde_json::Value;
 use uuid::Uuid;
@@ -23,11 +24,28 @@ type Run = fn(Ctx, Value) -> Pin<Box<dyn Future<Output = Result<Value, AppError>
 pub struct Ctx {
     pub rt: Arc<AppState>,
     pub session: SessionId,
+    /// The router run a durable router operation was accepted against; it must act on no other.
+    pub run: Option<MakerRun>,
+    /// For a durable operation, the wallet the session was bound to when it was accepted (none
+    /// if unbound): the record is owned by that wallet, so a switch before the worker runs must
+    /// not let the operation act on the new one.
+    pub wallet: Option<Option<PathBuf>>,
 }
 
 impl Ctx {
     fn taker(&self) -> Result<Arc<TakerInstance>, AppError> {
-        self.rt.taker_for(&self.session)
+        let taker = self.rt.taker_for(&self.session)?;
+        if self
+            .wallet
+            .as_ref()
+            .is_some_and(|wallet| wallet.as_deref() != Some(taker.data_dir.as_path()))
+        {
+            return Err(AppError::new(
+                ErrorCode::NotInitialized,
+                "The wallet changed after this was requested. Nothing was done. Try again.",
+            ));
+        }
+        Ok(taker)
     }
 }
 
@@ -397,6 +415,40 @@ pub static OPERATIONS: &[Operation] = &[
             encode(&ops::maker_wallet::get_maker_balances(&ctx.rt, body.router_id).await?)
         })
     }),
+    op("get_maker_lightning", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+            }
+            let body: Args = parse(args)?;
+            encode(&ops::maker_lightning::get_maker_lightning(&ctx.rt, body.router_id).await?)
+        })
+    }),
+    op("decode_lightning_invoice", false, |_ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                invoice: String,
+            }
+            let body: Args = parse(args)?;
+            encode(&ops::lightning::decode_lightning_invoice(&body.invoice)?)
+        })
+    }),
+    op("get_maker_lightning_payment", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                payment_hash: String,
+            }
+            let body: Args = parse(args)?;
+            encode(&ops::maker_lightning::get_maker_lightning_payment(&ctx.rt, body.router_id, body.payment_hash).await?)
+        })
+    }),
     op("get_maker_info", false, |ctx, args| {
         let _ = (&ctx, &args);
         Box::pin(async move {
@@ -523,6 +575,26 @@ pub static OPERATIONS: &[Operation] = &[
     op("get_swap_progress", false, |ctx, args| {
         let _ = (&ctx, &args);
         Box::pin(async move { encode(&ops::taker_swap::get_swap_progress(&*ctx.taker()?)?) })
+    }),
+    op("get_lightning_swap_progress", false, |ctx, args| {
+        let _ = (&ctx, &args);
+        Box::pin(async move {
+            encode(&ops::taker_lightning::get_lightning_swap_progress(
+                &*ctx.taker()?,
+            )?)
+        })
+    }),
+    op("list_lightning_swap_reports", false, |ctx, args| {
+        let _ = (&ctx, &args);
+        Box::pin(async move {
+            encode(&ops::taker_lightning::list_lightning_swap_reports(&ctx.taker()?).await?)
+        })
+    }),
+    op("list_pending_lightning_swaps", false, |ctx, args| {
+        let _ = (&ctx, &args);
+        Box::pin(async move {
+            encode(&ops::taker_lightning::list_pending_lightning_swaps(&ctx.taker()?).await?)
+        })
     }),
     op("get_swap_report", false, |ctx, args| {
         let _ = (&ctx, &args);
@@ -723,6 +795,14 @@ pub static OPERATIONS: &[Operation] = &[
                 )
                 .await?,
             )
+        })
+    }),
+    op("clear_lightning_swap_progress", true, |ctx, args| {
+        let _ = (&ctx, &args);
+        Box::pin(async move {
+            encode(&ops::taker_lightning::clear_lightning_swap_progress(
+                &*ctx.taker()?,
+            )?)
         })
     }),
     op("cancel_swap", true, |ctx, args| {
@@ -1050,10 +1130,169 @@ pub static DURABLE: &[Operation] = &[
                 &ops::maker_wallet::send_maker_to_address(
                     &ctx.rt,
                     body.router_id,
+                    ctx.run.as_ref(),
                     body.address,
                     body.amount_sats,
                     body.fee_rate,
                     body.outpoints,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("get_maker_node_address", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::get_maker_node_address(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                )
+                .await?,
+            )
+        })
+    }),
+    op("fund_maker_node", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                amount_sats: u64,
+                fee_rate: Option<f64>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::fund_maker_node(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                    body.amount_sats,
+                    body.fee_rate,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("sweep_maker_node", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                amount_sats: Option<u64>,
+                fee_rate: Option<u64>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::sweep_maker_node(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                    body.amount_sats,
+                    body.fee_rate,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("open_maker_channel", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                peer: String,
+                amount_sats: u64,
+                push_sats: Option<u64>,
+                announce_channel: Option<bool>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::open_maker_channel(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                    body.peer,
+                    body.amount_sats,
+                    body.push_sats,
+                    body.announce_channel,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("close_maker_channel", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                user_channel_id: String,
+                counterparty: String,
+                force: bool,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::close_maker_channel(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                    body.user_channel_id,
+                    body.counterparty,
+                    body.force,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("create_maker_lightning_invoice", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                amount_sats: Option<u64>,
+                description: String,
+                expiry_secs: Option<u32>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::create_maker_lightning_invoice(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                    body.amount_sats,
+                    body.description,
+                    body.expiry_secs,
+                )
+                .await?,
+            )
+        })
+    }),
+    op("pay_maker_lightning_invoice", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+                invoice: String,
+                amount_sats: Option<u64>,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::pay_maker_lightning_invoice(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                    body.invoice,
+                    body.amount_sats,
                 )
                 .await?,
             )
@@ -1105,6 +1344,46 @@ pub static DURABLE: &[Operation] = &[
             )
         })
     }),
+    op("start_lightning_routed_swap", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                request: portal_core::types::LightningSwapRequest,
+            }
+            let body: Args = parse(args)?;
+            let taker = ctx.taker()?;
+            encode(
+                &ops::taker_lightning::start_lightning_routed_swap(&ctx.rt, &taker, body.request)
+                    .await?,
+            )
+        })
+    }),
+    op("recover_maker_lightning_swaps", true, |ctx, args| {
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Args {
+                router_id: String,
+            }
+            let body: Args = parse(args)?;
+            encode(
+                &ops::maker_lightning::recover_maker_lightning_swaps(
+                    &ctx.rt,
+                    body.router_id,
+                    ctx.run.as_ref(),
+                )
+                .await?,
+            )
+        })
+    }),
+    op("recover_lightning_swaps", true, |ctx, args| {
+        let _ = (&ctx, &args);
+        Box::pin(async move {
+            let taker = ctx.taker()?;
+            encode(&ops::taker_lightning::recover_lightning_swaps(&ctx.rt, &taker).await?)
+        })
+    }),
     op("start_swap", true, |ctx, args| {
         let _ = (&ctx, &args);
         Box::pin(async move {
@@ -1126,7 +1405,7 @@ pub static DURABLE: &[Operation] = &[
                 router_id: String,
             }
             let body: Args = parse(args)?;
-            encode(&ops::maker::stop_maker(&ctx.rt, body.router_id).await?)
+            encode(&ops::maker::stop_maker(&ctx.rt, body.router_id, ctx.run.as_ref()).await?)
         })
     }),
     op("update_maker_settings", true, |ctx, args| {
@@ -1204,6 +1483,8 @@ mod tests {
         assert!(lookup("send_to_address").is_none());
         assert!(lookup_durable("send_to_address").is_some());
         assert!(lookup_durable("get_balances").is_none());
+        assert!(lookup_durable("recover_maker_lightning_swaps").is_some());
+        assert!(lookup("recover_maker_lightning_swaps").is_none());
     }
 
     /// Reads are exempt from CSRF; anything that reaches the network on the server's behalf
@@ -1212,6 +1493,9 @@ mod tests {
     fn only_pure_reads_skip_csrf() {
         assert!(!lookup("get_balances").unwrap().mutates);
         assert!(lookup("check_backend").unwrap().mutates);
+        assert!(lookup("get_maker_lightning").unwrap().mutates);
+        assert!(lookup("get_maker_lightning_payment").unwrap().mutates);
+        assert!(!lookup("decode_lightning_invoice").unwrap().mutates);
         assert!(lookup("get_btc_price").unwrap().mutates);
         assert!(lookup("check_update").unwrap().mutates);
         assert!(lookup("install_update").unwrap().mutates);

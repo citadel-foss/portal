@@ -158,7 +158,25 @@ fn apply_runtime_config(settings: &mut MakerSettingsDto) -> Result<(), AppError>
     settings.base_fee = config.base_fee;
     settings.amount_relative_fee_pct = config.amount_relative_fee_pct;
     settings.time_relative_fee_pct = config.time_relative_fee_pct;
+    settings.require_bip324 = Some(config.require_features.iter().any(|f| f == "bip324-v1"));
+    settings.ldk_server_url = non_empty(config.ldk_server_url)?;
+    settings.ldk_api_key_path = non_empty(config.ldk_api_key_path)?;
+    settings.ldk_tls_cert_path = non_empty(config.ldk_tls_cert_path)?;
     Ok(())
+}
+
+fn non_empty(value: Option<String>) -> Result<Option<String>, AppError> {
+    // The crate writes these values unquoted into config.toml.
+    if value
+        .as_deref()
+        .is_some_and(|s| s.chars().any(char::is_control))
+    {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Lightning node settings cannot contain control characters.",
+        ));
+    }
+    Ok(value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
 /// Write the editable runtime settings to the file the standalone maker daemon also uses.
@@ -179,12 +197,15 @@ pub(crate) fn write_runtime_config(settings: &MakerSettingsDto) -> Result<(), Ap
     } else {
         MakerServerConfig::default()
     };
-    apply_settings(&mut config, settings);
+    apply_settings(&mut config, settings)?;
     config.write_to_file(&config_path)?;
     Ok(())
 }
 
-fn apply_settings(config: &mut MakerServerConfig, settings: &MakerSettingsDto) {
+fn apply_settings(
+    config: &mut MakerServerConfig,
+    settings: &MakerSettingsDto,
+) -> Result<(), AppError> {
     config.name = settings.name.clone();
     config.network_port = settings.network_port;
     config.rpc_port = settings.rpc_port;
@@ -197,6 +218,18 @@ fn apply_settings(config: &mut MakerServerConfig, settings: &MakerSettingsDto) {
     config.base_fee = settings.base_fee;
     config.amount_relative_fee_pct = settings.amount_relative_fee_pct;
     config.time_relative_fee_pct = settings.time_relative_fee_pct;
+    if let Some(required) = settings.require_bip324 {
+        let features = &mut config.require_features;
+        if !required {
+            features.retain(|f| f != "bip324-v1");
+        } else if !features.iter().any(|f| f == "bip324-v1") {
+            features.push("bip324-v1".into());
+        }
+    }
+    config.ldk_server_url = non_empty(settings.ldk_server_url.clone())?;
+    config.ldk_api_key_path = non_empty(settings.ldk_api_key_path.clone())?;
+    config.ldk_tls_cert_path = non_empty(settings.ldk_tls_cert_path.clone())?;
+    Ok(())
 }
 
 /// What the crate's own config check says about these values, before anything is created. It
@@ -205,7 +238,7 @@ fn apply_settings(config: &mut MakerServerConfig, settings: &MakerSettingsDto) {
 /// the crate accepts them.
 pub fn check_router_config(settings: MakerSettingsDto) -> Result<Option<String>, AppError> {
     let mut config = MakerServerConfig::default();
-    apply_settings(&mut config, &settings);
+    apply_settings(&mut config, &settings)?;
     crate_verdict(&config)
 }
 
@@ -330,6 +363,10 @@ fn load_dashboard_registrations(
                 amount_relative_fee_pct: settings.amount_relative_fee_pct,
                 time_relative_fee_pct: settings.time_relative_fee_pct,
                 data_dir: settings.data_directory,
+                require_bip324: None,
+                ldk_server_url: None,
+                ldk_api_key_path: None,
+                ldk_tls_cert_path: None,
                 network: None,
             };
             (router_id, dto)
@@ -538,6 +575,13 @@ pub fn check_maker_ports(network_port: u16, rpc_port: u16) -> Result<MakerPortCh
 mod tests {
     use super::*;
 
+    #[test]
+    fn reject_control_characters_before_trimming_node_settings() {
+        assert!(super::non_empty(Some("url\nother=value".into())).is_err());
+        assert!(super::non_empty(Some("path\r".into())).is_err());
+        assert_eq!(super::non_empty(Some("  ".into())).unwrap(), None);
+    }
+
     fn settings() -> MakerSettingsDto {
         MakerSettingsDto {
             router_id: "maker-one".to_string(),
@@ -555,8 +599,28 @@ mod tests {
             amount_relative_fee_pct: 0.0025,
             time_relative_fee_pct: 0.0001,
             data_dir: Some("/tmp/maker-one".to_string()),
+            require_bip324: None,
+            ldk_server_url: None,
+            ldk_api_key_path: None,
+            ldk_tls_cert_path: None,
             network: None,
         }
+    }
+
+    #[test]
+    fn transport_changes_preserve_other_requirements() {
+        let mut config = MakerServerConfig::default();
+        config.require_features.push("legacy".into());
+        let mut next = settings();
+        next.require_bip324 = Some(true);
+        apply_settings(&mut config, &next).unwrap();
+        apply_settings(&mut config, &next).unwrap();
+        next.require_bip324 = None;
+        apply_settings(&mut config, &next).unwrap();
+        assert_eq!(config.require_features, ["legacy", "bip324-v1"]);
+        next.require_bip324 = Some(false);
+        apply_settings(&mut config, &next).unwrap();
+        assert_eq!(config.require_features, ["legacy"]);
     }
 
     #[test]
@@ -576,6 +640,7 @@ mod tests {
         saved.network_port = 6202;
         saved.rpc_port = 6203;
         saved.base_fee = 777;
+        saved.require_bip324 = Some(true);
         saved.fidelity_feerate = 3.5;
         saved.name = "satoshi's lounge".to_string();
         write_runtime_config(&saved).unwrap();
@@ -586,6 +651,7 @@ mod tests {
         assert_eq!(registry_copy.network_port, 6202);
         assert_eq!(registry_copy.rpc_port, 6203);
         assert_eq!(registry_copy.base_fee, 777);
+        assert_eq!(registry_copy.require_bip324, Some(true));
         assert_eq!(registry_copy.fidelity_feerate, 3.5);
         assert_eq!(registry_copy.name, "satoshi's lounge");
 

@@ -82,6 +82,15 @@ export function QuitShutdown() {
           launch. The funds stay safe in their contracts either way — they just sit there longer.
         </p>
       )}
+      {blockers.lightningRouters.length > 0 && (
+        <p className="text-[12.5px] font-bold leading-5 text-warning">
+          {blockers.lightningRouters.length === 1
+            ? `The router ${blockers.lightningRouters[0]} has`
+            : `${blockers.lightningRouters.length} routers have`}{" "}
+          Lightning swaps in flight. Quitting leaves them unwatched until the router is started
+          again, and the router could lose funds if a refund deadline passes while it is down.
+        </p>
+      )}
       {blockers.runningRouters.length > 0 && (
         <p className="text-[12.5px] leading-5 text-muted">
           Routers finish serving their current connections before stopping, so this can take

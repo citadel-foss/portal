@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Instant, SystemTime};
 
@@ -44,6 +44,10 @@ pub struct MakerRuntime {
     pub thread: Option<JoinHandle<()>>,
     /// The chain route the server was built against, pinned for the same reason a taker's is.
     pub chain_backend: ChainBackendConfig,
+    /// The last call to the router's Lightning node failed. The crate keeps a backend whose
+    /// node stopped answering, or never accepted its API key, so a connected backend proves
+    /// nothing; the status poll reads this rather than calling the node itself.
+    pub node_unreachable: AtomicBool,
 }
 
 /// One persisted maker registration plus its optional process-local runtime.
@@ -58,6 +62,24 @@ pub struct MakerHandle {
     /// Its wallet was seen without a confirmed recovery phrase. Only known once a create or start
     /// has opened the wallet, which a stopped router's password-sealed file allows no other way.
     pub phrase_unsaved: bool,
+}
+
+/// One run of a router, for a request accepted against it. Holding the `Weak` keeps the
+/// server's allocation, so a replacement server can never reuse its address.
+pub type MakerRun = Weak<MakerServer>;
+
+impl MakerHandle {
+    /// The current runtime, refused when the caller is tied to a run this is not.
+    pub fn runtime_of(&self, run: Option<&MakerRun>) -> Result<&MakerRuntime, AppError> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or_else(AppError::maker_not_initialized)?;
+        if run.is_some_and(|run| !std::ptr::eq(run.as_ptr(), Arc::as_ptr(&runtime.server))) {
+            return Err(AppError::router_restarted());
+        }
+        Ok(runtime)
+    }
 }
 
 /// Identifies one client of the runtime: a browser session on the web, the window on desktop.
@@ -90,6 +112,12 @@ pub struct TakerInstance {
     pub socks_port: u16,
     /// One swap at a time per wallet.
     pub active_swap: Mutex<Option<ActiveSwap>>,
+    /// Keeps the wallet available for claim fee bumps after its last session leaves.
+    pub ln_recovery: AtomicBool,
+    pub active_ln_swap: Mutex<Option<crate::types::LightningSwapProgressDto>>,
+    /// The recovery poll, a manual pass and a finishing swap each save the reports they read, so
+    /// two reconciling this wallet at once would overwrite each other's settlement.
+    pub ln_reconcile: Mutex<()>,
     /// How far a `prepare_swap` in flight has got. It holds the taker for its whole run, so its
     /// own log lines are the only progress there is.
     pub preparation: Arc<Mutex<Option<crate::types::SwapPreparationDto>>>,
@@ -109,7 +137,7 @@ pub struct TakerInstance {
     /// a retry would only queue a second poll behind it.
     pub polls_in_flight: Arc<Mutex<HashSet<String>>>,
     /// Sessions currently looking at this wallet. The Taker is dropped when the last one leaves,
-    /// unless a swap is still running.
+    /// unless a swap or Lightning recovery is still running.
     pub sessions: Mutex<HashSet<SessionId>>,
     /// Held for the Taker's whole life, including its release, so another process on the same
     /// files cannot open this wallet while it is still being written.
@@ -119,6 +147,12 @@ pub struct TakerInstance {
 impl TakerInstance {
     pub fn swap_running(&self) -> bool {
         self.running_swap_id().is_some()
+            || self
+                .active_ln_swap
+                .lock()
+                .ok()
+                .and_then(|s| s.as_ref().map(|p| p.phase.is_running()))
+                .unwrap_or(false)
     }
 
     pub fn running_swap_id(&self) -> Option<String> {
@@ -222,40 +256,64 @@ impl AppState {
             if unseen.is_empty() {
                 break takers;
             }
-            recovery_running = recovery_running || unseen.iter().any(recovering);
+            recovery_running = recovery_running
+                || unseen
+                    .iter()
+                    .any(|t| t.ln_recovery.load(Ordering::Acquire) || recovering(t));
             checked.extend(unseen);
         };
         let swap_running = swap_at_start || takers.iter().any(|taker| taker.swap_running());
+        let (running_routers, lightning_routers) = self.running_routers();
         QuitBlockers {
             swap_running,
-            recovery_running,
-            running_routers: self.running_routers(),
+            recovery_running: recovery_running
+                || takers.iter().any(|t| t.ln_recovery.load(Ordering::Acquire)),
+            running_routers,
+            lightning_routers,
         }
     }
 
     /// Keyed on phase, not on `runtime` being present: a server thread that exits on its own
     /// sets Stopped or Failed but leaves its runtime in place, and quitting would then warn
-    /// about a maker that finished long ago.
-    fn running_routers(&self) -> Vec<String> {
-        self.makers
-            .lock()
-            .map(|makers| {
-                makers
-                    .values()
-                    .filter(|entry| {
-                        matches!(
-                            entry.phase,
-                            MakerPhase::Restoring
-                                | MakerPhase::Initializing
-                                | MakerPhase::Starting
-                                | MakerPhase::Running
-                                | MakerPhase::Stopping
-                        )
-                    })
-                    .map(|entry| entry.settings.router_id.clone())
-                    .collect()
+    /// about a maker that finished long ago. The second list is the subset with Lightning
+    /// swaps in flight.
+    fn running_routers(&self) -> (Vec<String>, Vec<String>) {
+        let Ok(makers) = self.makers.lock() else {
+            return Default::default();
+        };
+        let running: Vec<&MakerHandle> = makers
+            .values()
+            .filter(|entry| {
+                matches!(
+                    entry.phase,
+                    MakerPhase::Restoring
+                        | MakerPhase::Initializing
+                        | MakerPhase::Starting
+                        | MakerPhase::Running
+                        | MakerPhase::Stopping
+                )
             })
-            .unwrap_or_default()
+            .collect();
+        let lightning = running
+            .iter()
+            .filter(|entry| {
+                entry.runtime.as_ref().is_some_and(|runtime| {
+                    // Poisoned or held reads as in flight: unknown must not drop the warning,
+                    // and `idle_now` callers hold gates that must not wait on a swap's lock.
+                    runtime
+                        .server
+                        .ln_swaps
+                        .try_lock()
+                        .map_or(true, |swaps| !swaps.is_empty())
+                })
+            })
+            .map(|entry| entry.settings.router_id.clone())
+            .collect();
+        let running = running
+            .iter()
+            .map(|entry| entry.settings.router_id.clone())
+            .collect();
+        (running, lightning)
     }
 
     /// `running_work` without waiting, for a caller holding gates others are queued on: a wallet
@@ -263,12 +321,13 @@ impl AppState {
     pub fn idle_now(&self) -> bool {
         let wallets_idle = self.open_takers().iter().all(|taker| {
             !taker.swap_running()
+                && !taker.ln_recovery.load(Ordering::Acquire)
                 && taker
                     .wallet
                     .try_read()
                     .is_ok_and(|w| w.list_live_contract_spend_info().is_empty())
         });
-        wallets_idle && self.running_routers().is_empty()
+        wallets_idle && self.running_routers().0.is_empty()
     }
 
     /// Stops new wallet opens and router starts ahead of a restart, unless a wallet is already

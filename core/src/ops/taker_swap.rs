@@ -208,10 +208,8 @@ pub async fn prepare_swap(
     instance: &TakerInstance,
     request: SwapRequest,
 ) -> Result<SwapSummaryDto, AppError> {
-    if let Some(active) = instance.active_swap.lock()?.as_ref() {
-        if active.phase == SwapLifecycle::Running {
-            return Err(AppError::swap_in_progress());
-        }
+    if instance.swap_running() {
+        return Err(AppError::swap_in_progress());
     }
     if request.router_count == 0 {
         return Err(AppError::new(
@@ -261,6 +259,7 @@ pub async fn prepare_swap(
         let _log = crate::logging::wallet_scope(log_dir);
         let mut guard = try_lock_taker(&taker)?;
         let taker = guard.as_mut().ok_or_else(AppError::not_initialized)?;
+        crate::ops::taker_lightning::refuse_while_claim_pending(taker)?;
         // Only once this call holds the taker: a refused one must not wipe the progress of the
         // preparation that does.
         *preparation.lock()? = None;
@@ -345,6 +344,9 @@ pub async fn start_swap(
     )?;
     // Checked before the preflight below, which is a network round trip: a stale or missing
     // swap id should fail immediately rather than after one.
+    if instance.swap_running() {
+        return Err(AppError::swap_in_progress());
+    }
     {
         let guard = instance.active_swap.lock()?;
         match guard.as_ref() {
@@ -361,7 +363,7 @@ pub async fn start_swap(
             }
         }
     }
-    let preflight_fingerprint = crate::ops::chain_backend::preflight_active(instance).await?;
+    let (preflight_fingerprint, _) = crate::ops::chain_backend::preflight_active(instance).await?;
     let expected_fingerprint = instance
         .active_swap
         .lock()?
@@ -373,6 +375,15 @@ pub async fn start_swap(
             ErrorCode::BackendRouteChanged,
             "active backend route changed after swap preparation",
         ));
+    }
+    // Again here, not only at prepare: a routed swap can have reached its claim since.
+    {
+        let guard = try_lock_taker(&instance.taker)?;
+        let taker = guard.as_ref().ok_or_else(AppError::not_initialized)?;
+        crate::ops::taker_lightning::refuse_while_claim_pending(taker)?;
+    }
+    if instance.swap_running() {
+        return Err(AppError::swap_in_progress());
     }
     let (funding_waits, journal) = {
         let mut guard = instance.active_swap.lock()?;

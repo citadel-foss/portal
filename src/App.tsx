@@ -15,6 +15,7 @@ import { RouterSwapReportPage } from "./pages/router/RouterSwapReportPage";
 import { MarketPage } from "./pages/market/MarketPage";
 import { SendPage } from "./pages/send/SendPage";
 import { SetupPage } from "./pages/setup/SetupPage";
+import { LightningSwapReportPage } from "./pages/swap/LightningSwapReportPage";
 import { RecoveriesPage } from "./pages/swap/RecoveriesPage";
 import { RecoveryPage } from "./pages/swap/RecoveryPage";
 import { SwapPage } from "./pages/swap/SwapPage";
@@ -30,6 +31,9 @@ import {
   revealRouterRecoveryPhrase,
   routerRecoveryPhraseSaved,
 } from "./api/commands";
+import { subscribe } from "./api/transport";
+import type { AppError } from "./api/types";
+import { useToastStore } from "./store/toast";
 import { refreshWalletCache } from "./lib/wallet-sync";
 import { watchUnresolved } from "./store/unresolved";
 import { useSessionStore } from "./store/session";
@@ -69,8 +73,29 @@ function RequireWallet() {
       () => void refreshWalletCache(),
       REFRESH_INTERVAL_MS,
     );
-    return () => clearInterval(id);
-  }, [initialized]);
+    const listeners = [
+      subscribe<string>("ln-swap://finished", () => {
+        void refreshWalletCache();
+        useToastStore.getState().push("success", "Routed Lightning swap complete.");
+      }),
+      subscribe<string>("ln-swap://settling", () => {
+        void refreshWalletCache();
+        useToastStore
+          .getState()
+          .push("success", "Routed Lightning swap went through. Its claim is waiting for 1 confirmation.");
+      }),
+      subscribe<AppError>("ln-swap://failed", (err) => {
+        void refreshWalletCache();
+        const toast = useToastStore.getState();
+        if (err.code === "CONTRACTS_BROADCASTED") toast.push("warning", err.message);
+        else toast.pushFailure(err, "Routed Lightning swap failed.");
+      }),
+    ];
+    return () => {
+      clearInterval(id);
+      for (const listener of listeners) void listener.then((stop) => stop());
+    };
+  }, [initialized, dataDir, walletName]);
 
   // The wallet picker, not the role picker: reaching a wallet route already answers which
   // role was wanted, and the picker offers its own way back to the role choice. The role
@@ -80,6 +105,7 @@ function RequireWallet() {
   // unlock of one never confirmed, a reload.
   return (
     <RecoveryPhraseGate
+      key={`${dataDir}:${walletName}`}
       saved={recoveryPhraseSaved}
       reveal={reveal}
       confirm={confirm}
@@ -229,6 +255,10 @@ function App() {
                     element={<RecoveryPage />}
                   />
                   <Route path="/swap/reports" element={<SwapReportsPage />} />
+                  <Route
+                    path="/swap/reports/lightning/:swapId"
+                    element={<LightningSwapReportPage />}
+                  />
                   <Route
                     path="/swap/reports/:swapId"
                     element={<SwapReportPage />}

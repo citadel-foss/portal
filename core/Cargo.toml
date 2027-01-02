@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 openswap.workspace = true
+lightning-invoice = { version = "0.32", features = ["std"] }
 electrum-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true

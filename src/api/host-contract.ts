@@ -42,9 +42,10 @@ export interface UnresolvedOperation {
 }
 
 export interface HostOperations {
-  /** Unresolved work that is holding up new spending. Empty on desktop, which has no
-   *  journal, so every caller degrades to "nothing is blocked". */
-  blocking(): Promise<UnresolvedOperation[]>;
+  /** Unresolved work that is holding up new spending from the open wallet, or from
+   *  `routerId` when given. Empty on desktop, which has no journal, so every caller degrades
+   *  to "nothing is blocked". */
+  blocking(routerId?: string): Promise<UnresolvedOperation[]>;
   /** Re-read chain evidence. Settles the operation if its transaction appears. */
   reconcile(id: string): Promise<void>;
   /** Record that the owner accepts an outcome that cannot be proven. */

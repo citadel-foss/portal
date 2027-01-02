@@ -29,6 +29,11 @@ pub enum AppEvent {
     SwapFinished(String),
     SwapFailed(AppError),
     SwapRecovering(RecoveryHandoff),
+    LnSwapFinished(String),
+    /// A settling swap's report reached Refunded or Failed during recovery.
+    LnSwapUpdated(String),
+    LnSwapSettling(String),
+    LnSwapFailed(AppError),
     UpdateProgress(UpdateProgress),
 }
 
@@ -41,6 +46,10 @@ impl AppEvent {
             Self::SwapFinished(_) => "swap://finished",
             Self::SwapFailed(_) => "swap://failed",
             Self::SwapRecovering(_) => "swap://recovering",
+            Self::LnSwapFinished(_) => "ln-swap://finished",
+            Self::LnSwapUpdated(_) => "ln-swap://updated",
+            Self::LnSwapSettling(_) => "ln-swap://settling",
+            Self::LnSwapFailed(_) => "ln-swap://failed",
             Self::UpdateProgress(_) => "update://progress",
         }
     }
@@ -54,6 +63,10 @@ impl AppEvent {
             Self::SwapFinished(swap_id) => serde_json::to_value(swap_id),
             Self::SwapFailed(error) => serde_json::to_value(error),
             Self::SwapRecovering(handoff) => serde_json::to_value(handoff),
+            Self::LnSwapFinished(swap_id)
+            | Self::LnSwapUpdated(swap_id)
+            | Self::LnSwapSettling(swap_id) => serde_json::to_value(swap_id),
+            Self::LnSwapFailed(error) => serde_json::to_value(error),
             Self::UpdateProgress(progress) => serde_json::to_value(progress),
         };
         // These payloads are plain owned DTOs with no map keys to reject, so failure is not
@@ -156,6 +169,10 @@ mod tests {
             phase.payload(),
             serde_json::json!({ "phase": 4, "note": "Checking for interrupted swaps" })
         );
+
+        let updated = AppEvent::LnSwapUpdated("s1".into());
+        assert_eq!(updated.name(), "ln-swap://updated");
+        assert_eq!(updated.payload(), serde_json::json!("s1"));
 
         let failed = AppEvent::SwapFailed(AppError::not_initialized());
         assert_eq!(failed.name(), "swap://failed");

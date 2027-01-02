@@ -191,6 +191,15 @@ function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void
         <Notice tone="warning">
           Stop {list(running)} first. Updating restarts Portal, which would cut{" "}
           {running.length === 1 ? "it" : "them"} off.
+          {blockers && blockers.lightningRouters.length > 0 && (
+            <>
+              {" "}
+              {list(blockers.lightningRouters.map((id) => `Router ${id}`))}{" "}
+              {blockers.lightningRouters.length === 1 ? "is" : "are"} watching Lightning swaps.
+              Let them settle before stopping: a stopped router does not watch its swaps, and
+              could lose funds if a refund deadline passes while it is down.
+            </>
+          )}
         </Notice>
       )}
       {error && (

@@ -2,6 +2,7 @@ import { ArrowDownLeft, ArrowUpRight, ChevronDown, Copy } from "lucide-react";
 import { UnresolvedPayments } from "../../components/app/UnresolvedPayments";
 import { spendingBlocked, useUnresolvedStore } from "../../store/unresolved";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { estimateSendFee, getBalances, getBtcPrice, getNewAddress, listAddresses, listUtxos, sendToAddress, validateAddress } from "../../api/commands";
 import { isAppError } from "../../api/types";
 import type { AddressType, Balances, Outpoint, SendFeeEstimate, UtxoEntry } from "../../api/types";
@@ -22,6 +23,7 @@ import { useWalletCacheStore } from "../../store/wallet-cache";
 import { FaucetButton } from "../../components/app/FaucetButton";
 import { AddressList } from "../../components/app/AddressList";
 import { copyText } from "../../lib/clipboard";
+import { LightningTransfers } from "./LightningTransfers";
 
 function SendPanel() {
   const pushToast = useToastStore((s) => s.push);
@@ -226,7 +228,7 @@ function SendPanel() {
   // Its own row, not the Receive card's whole span: opening Recent Addresses grows only the
   // Receive card, which spills into a second row this card never enters.
   return (
-    <Card className="flex flex-col gap-4 self-start border-line-strong p-6 lg:h-full">
+    <Card className="flex flex-col gap-4 self-start border-line-strong p-4 sm:p-6 lg:h-full">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <span className="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-danger/40 bg-danger/[0.08] text-danger">
@@ -264,7 +266,7 @@ function SendPanel() {
         spellCheck={false}
       />
 
-      <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto]">
         <TextField
           label="Amount"
           inputMode="decimal"
@@ -593,18 +595,46 @@ function ReceivePanel() {
   );
 }
 
+// Off by default: a wallet has no Lightning node to pay or receive with until openswap #1275.
+const WALLET_LIGHTNING = import.meta.env.VITE_WALLET_LIGHTNING === "true";
+
+type TxMode = "onchain" | "lightning";
+const TX_MODES: { value: TxMode; label: string }[] = [
+  { value: "onchain", label: "On-chain" },
+  { value: "lightning", label: "Lightning" },
+];
+
 export function SendPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requested = searchParams.get("mode");
+  const mode: TxMode =
+    WALLET_LIGHTNING && (requested === "lightning" || requested === "pay" || requested === "receive")
+      ? "lightning"
+      : "onchain";
+
   return (
     <div className="flex h-full flex-col overflow-y-auto px-8 pb-8 pt-2">
-      <div className="shrink-0 pb-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
         <h1 className="font-header text-[26px] font-bold text-foreground">Send &amp; Receive</h1>
+        {WALLET_LIGHTNING && (
+          <SegmentedToggle
+            groupId="tx-mode"
+            value={mode}
+            onChange={(next) => setSearchParams(next === "onchain" ? {} : { mode: next }, { replace: true })}
+            options={TX_MODES}
+          />
+        )}
       </div>
       {/* No row gap on wide screens: the Receive card spans both rows, and a gap would open
-          inside it under the toggle. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:grid-rows-[auto_auto] lg:gap-y-0">
-        <SendPanel />
-        <ReceivePanel />
-      </div>
+         inside it under the toggle. */}
+      {mode === "lightning" ? (
+        <LightningTransfers />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:grid-rows-[auto_auto] lg:gap-y-0">
+          <SendPanel />
+          <ReceivePanel />
+        </div>
+      )}
     </div>
   );
 }

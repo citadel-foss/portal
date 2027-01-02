@@ -1,5 +1,5 @@
 import { openExternal } from "../../platform";
-import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, Inbox, RefreshCw, Search } from "lucide-react";
+import { LockKeyhole, ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, Inbox, RefreshCw, Search, Zap } from "lucide-react";
 import { motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOffers, pollRouter, removeRouter, syncOfferbook } from "../../api/commands";
@@ -112,7 +112,7 @@ function FidelityBondModal({ router, onClose }: { router: Router; onClose: () =>
     <Modal title="Fidelity Bond Details" onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
         <div className="min-w-0 rounded-xl border border-line p-3.5">
-          <span className="mb-2 block text-[11px] text-subtle">Tor Address</span>
+          <span className="mb-2 block text-[11px] text-subtle">Tor address</span>
           <strong className="block truncate font-mono text-[13px] text-foreground" title={router.address}>
             {routerName(router.address)}
           </strong>
@@ -147,6 +147,53 @@ function FidelityBondModal({ router, onClose }: { router: Router; onClose: () =>
           </button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+function LightningTermsModal({ router, onClose }: { router: Router; onClose: () => void }) {
+  const terms = router.offer!.lightning!;
+  const direction = (offered: boolean, max: number) =>
+    offered ? (
+      <>
+        Up to <SatsAmount sats={max} />
+      </>
+    ) : (
+      <span className="text-subtle">Not offered</span>
+    );
+  return (
+    <Modal title="Lightning terms" onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
+        <div className="col-span-2 min-w-0 rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Tor address</span>
+          <strong className="block truncate font-mono text-[13px] text-foreground" title={router.address}>
+            {routerName(router.address)}
+          </strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">On-chain → Lightning</span>
+          <strong className="font-mono text-[13px] text-foreground">{direction(terms.swapIn, terms.maxSwapIn)}</strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Lightning → On-chain</span>
+          <strong className="font-mono text-[13px] text-foreground">{direction(terms.swapOut, terms.maxSwapOut)}</strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Lightning swap fee</span>
+          <strong className="font-mono text-[13px] text-foreground">
+            <SatsAmount sats={terms.baseFee} /> + {formatNumber(terms.amountRelativeFeePct, 6)}%
+          </strong>
+        </div>
+        <div className="rounded-xl border border-line p-3.5">
+          <span className="mb-2 block text-[11px] text-subtle">Minimum</span>
+          <strong className="font-mono text-[13px] text-foreground">
+            <SatsAmount sats={terms.minSize} />
+          </strong>
+        </div>
+      </div>
+      <p className="mt-3 text-[12px] leading-[1.5] text-subtle">
+        Limits depend on the router&apos;s channels and may change. Use Poll to get the latest.
+      </p>
     </Modal>
   );
 }
@@ -341,6 +388,7 @@ export function MarketPage() {
   const [removing, setRemoving] = useState(false);
   const [feeCalcRouter, setFeeCalcRouter] = useState<Router | null>(null);
   const [bondRouter, setBondRouter] = useState<Router | null>(null);
+  const [lightningRouter, setLightningRouter] = useState<Router | null>(null);
   const [footerTick, setFooterTick] = useState(0);
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -522,7 +570,7 @@ export function MarketPage() {
         <div>
           <h1 className="font-header text-[26px] font-bold leading-none text-foreground">Market</h1>
           <p className="mt-1.5 max-w-lg text-[13px] text-muted">
-            Router offers as last fetched. Refresh to fetch them now.
+            Router offers as last fetched. Refresh re-asks routers whose offer is over 30 minutes old; Poll asks one now.
           </p>
         </div>
         <Button
@@ -575,8 +623,8 @@ export function MarketPage() {
       />
 
       <Card className="mt-3 flex min-h-[min(52vh,470px)] max-h-[min(68vh,680px)] flex-col border-line-strong">
-        <div className="flex shrink-0 items-center justify-between gap-3.5 border-b border-line px-4.5 py-4">
-          <div className="inline-flex items-center gap-1 rounded-full p-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3.5 border-b border-line px-4.5 py-4">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-full p-1">
             {(
               [
                 ["good", "Good Routers", good.length],
@@ -589,7 +637,7 @@ export function MarketPage() {
                 key={value}
                 type="button"
                 onClick={() => setTab(value)}
-                className={`relative min-h-[30px] whitespace-nowrap rounded-full px-3.5 text-[11.5px] font-medium transition-colors ${
+                className={`relative min-h-[30px] whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-medium sm:px-3.5 transition-colors ${
                   tab === value ? STATUS_TAB_CLASS[value].text : "text-muted hover:text-foreground"
                 }`}
               >
@@ -693,16 +741,37 @@ export function MarketPage() {
                       key={router.address}
                       className={`grid ${ROUTER_ROW_HEIGHT} ${ROUTER_TABLE_GRID} items-center gap-3 px-3 py-2.5 font-mono ${ROUTER_ROW_TEXT} transition-colors hover:bg-[var(--color-hover)]`}
                     >
-                      {offer?.name ? (
-                        <div className="flex min-w-0 flex-col leading-[1.35]">
-                          <span className={`truncate font-semibold text-foreground ${ROUTER_NAME_TEXT}`}>{offer.name}</span>
-                          <span className="truncate text-[0.82em] text-subtle">{routerName(router.address)}</span>
-                        </div>
-                      ) : (
-                        <div className="leading-[1.45] text-muted">
-                          {routerName(router.address)}
-                        </div>
-                      )}
+                      <div className="flex min-w-0 items-center gap-2">
+                        {offer?.name ? (
+                          <div className="flex min-w-0 flex-col leading-[1.35]">
+                            <span className={`truncate font-semibold text-foreground ${ROUTER_NAME_TEXT}`}>{offer.name}</span>
+                            <span className="truncate text-[0.82em] text-subtle">{routerName(router.address)}</span>
+                          </div>
+                        ) : (
+                          <div className="min-w-0 truncate leading-[1.45] text-muted">
+                            {routerName(router.address)}
+                          </div>
+                        )}
+                        {router.features.includes("bip324-v1") && (
+                          <span
+                            className="shrink-0 text-success"
+                            title="This router advertises BIP324 encryption. Actual transport is negotiated per connection."
+                            aria-label="Advertises BIP324 encryption"
+                          >
+                            <LockKeyhole size={14} />
+                          </span>
+                        )}
+                        {offer?.lightning && (
+                          <button
+                            type="button"
+                            title="View Lightning terms"
+                            onClick={() => setLightningRouter(router)}
+                            className="flex shrink-0 items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-widest text-warning hover:bg-warning/20"
+                          >
+                            <Zap size={11} strokeWidth={2.2} /> LN
+                          </button>
+                        )}
+                      </div>
                       <div className="text-right font-semibold text-primary">
                         {formatNumber(offer?.baseFee ?? 0)}
                       </div>
@@ -736,19 +805,17 @@ export function MarketPage() {
                         >
                           Calculate
                         </TooltipButton>
-                        {router.state !== "good" && (
-                          <TooltipButton
-                            tooltip={
-                              refreshing
-                                ? "The market is syncing. Poll once it finishes."
-                                : "Ask this router for a fresh offer now and update its availability and fee data."
-                            }
-                            onClick={() => void poll(router.address)}
-                            disabled={isPolling || refreshing}
-                          >
-                            {isPolling ? "Polling..." : "Poll"}
-                          </TooltipButton>
-                        )}
+                        <TooltipButton
+                          tooltip={
+                            refreshing
+                              ? "The market is syncing. Poll once it finishes."
+                              : "Ask this router for a fresh offer now and update its availability, fees and Lightning limits."
+                          }
+                          onClick={() => void poll(router.address)}
+                          disabled={isPolling || refreshing}
+                        >
+                          {isPolling ? "Polling..." : "Poll"}
+                        </TooltipButton>
                         <TooltipButton
                           tooltip="Remove this router from your local offerbook so it no longer appears in market results."
                           onClick={() => setRemoveTarget({ address: router.address, suppressed: false })}
@@ -773,6 +840,7 @@ export function MarketPage() {
 
       {feeCalcRouter && <FeeCalculatorModal router={feeCalcRouter} onClose={() => setFeeCalcRouter(null)} />}
       {bondRouter && <FidelityBondModal router={bondRouter} onClose={() => setBondRouter(null)} />}
+      {lightningRouter && <LightningTermsModal router={lightningRouter} onClose={() => setLightningRouter(null)} />}
       {removeTarget && (
         <ConfirmRemoveModal
           address={removeTarget.address}

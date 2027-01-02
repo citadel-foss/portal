@@ -14,9 +14,13 @@ use std::sync::Mutex;
 use openswap::security::{decrypt_struct, encrypt_struct, EncryptedData, KeyMaterial};
 
 use crate::error::{AppError, ErrorCode};
-use crate::types::{RouterProgressDto, RouterStageDto, SwapPhaseDto, SwapSummaryDto, SwapTrackerDto};
+use crate::types::{
+    LightningSwapReportDto, RouterProgressDto, RouterStageDto, SwapPhaseDto, SwapSummaryDto,
+    SwapTrackerDto,
+};
 
 const JOURNAL_FILE: &str = "swaps.journal";
+const LN_JOURNAL_FILE: &str = "ln_swaps.journal";
 
 /// The sealed journal with the salt its key is derived from. `EncryptedData` keeps its own salt
 /// private, so the next unlock could not re-derive the key without this copy.
@@ -276,9 +280,8 @@ impl SwapEntry {
     }
 }
 
-fn read_sealed(dir: &Path) -> Result<Option<SealedJournal>, AppError> {
-    let path = dir.join(JOURNAL_FILE);
-    match std::fs::read(&path) {
+fn read_sealed_file(path: &Path) -> Result<Option<SealedJournal>, AppError> {
+    match std::fs::read(path) {
         Ok(bytes) => serde_cbor::from_slice(&bytes).map(Some).map_err(|e| {
             AppError::internal(format!("cannot read the swap journal {}: {e}", path.display()))
         }),
@@ -293,7 +296,11 @@ pub fn derive_key(dir: &Path, password: Option<String>) -> Result<KeyMaterial, A
     let password = password.ok_or_else(|| {
         AppError::new(ErrorCode::WalletWrongPassword, "a wallet password is required")
     })?;
-    Ok(match read_sealed(dir).ok().flatten() {
+    let existing = read_sealed_file(&dir.join(JOURNAL_FILE))
+        .ok()
+        .flatten()
+        .or_else(|| read_sealed_file(&dir.join(LN_JOURNAL_FILE)).ok().flatten());
+    Ok(match existing {
         // Encryption takes a fresh nonce every time; this one is never used.
         Some(file) => KeyMaterial::existing(password, [0; 12], file.salt),
         None => KeyMaterial::new_from_password(Some(password))
@@ -303,13 +310,38 @@ pub fn derive_key(dir: &Path, password: Option<String>) -> Result<KeyMaterial, A
 
 /// Every swap this wallet has journaled, by id. Only a missing journal is empty: one that can't
 /// be read is an error, so no save ever overwrites the history it holds.
-fn load(dir: &Path, key: &KeyMaterial) -> Result<BTreeMap<String, SwapEntry>, AppError> {
-    match read_sealed(dir)? {
+fn read_entries<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    key: &KeyMaterial,
+) -> Result<BTreeMap<String, T>, AppError> {
+    match read_sealed_file(path)? {
         Some(file) => decrypt_struct(file.sealed, key).map_err(|e| {
             AppError::internal(format!("cannot open the swap journal: {e}"))
         }),
         None => Ok(BTreeMap::new()),
     }
+}
+
+fn load(dir: &Path, key: &KeyMaterial) -> Result<BTreeMap<String, SwapEntry>, AppError> {
+    read_entries(&dir.join(JOURNAL_FILE), key)
+}
+
+pub(super) fn lightning_reports(
+    dir: &Path,
+    key: &KeyMaterial,
+) -> Result<BTreeMap<String, LightningSwapReportDto>, AppError> {
+    read_entries(&dir.join(LN_JOURNAL_FILE), key)
+}
+
+pub(super) fn save_lightning_report(
+    dir: &Path,
+    key: &KeyMaterial,
+    report: &LightningSwapReportDto,
+) -> Result<(), AppError> {
+    let _write = JOURNAL_WRITE.lock()?;
+    let mut all = lightning_reports(dir, key)?;
+    all.insert(report.swap_id.clone(), report.clone());
+    write_all(&dir.join(LN_JOURNAL_FILE), key, &all)
 }
 
 /// For views that only add journal detail to what the wallet itself says: an unreadable journal
@@ -326,7 +358,7 @@ pub fn save(dir: &Path, key: &KeyMaterial, entry: &SwapEntry) -> Result<(), AppE
     let _write = JOURNAL_WRITE.lock()?;
     let mut all = load(dir, key)?;
     all.insert(entry.swap_id.clone(), entry.clone());
-    write_all(dir, key, &all)
+    write_all(&dir.join(JOURNAL_FILE), key, &all)
 }
 
 /// Applies `change` to every entry and saves once if any changed.
@@ -342,15 +374,15 @@ pub fn update_all(
         changed |= change(entry);
     }
     if changed {
-        write_all(dir, key, &all)?;
+        write_all(&dir.join(JOURNAL_FILE), key, &all)?;
     }
     Ok(())
 }
 
-fn write_all(
-    dir: &Path,
+fn write_all<T: serde::Serialize>(
+    path: &Path,
     key: &KeyMaterial,
-    all: &BTreeMap<String, SwapEntry>,
+    all: &BTreeMap<String, T>,
 ) -> Result<(), AppError> {
     let sealed = encrypt_struct(all, key).map_err(|e| AppError::internal(format!("{e:?}")))?;
     let bytes = serde_cbor::to_vec(&SealedJournal {
@@ -359,9 +391,9 @@ fn write_all(
     })
     .map_err(AppError::internal)?;
     // Written aside and renamed in, so a crash mid-write leaves the previous journal whole.
-    let staged = dir.join(format!("{JOURNAL_FILE}.partial"));
+    let staged = path.with_extension("journal.partial");
     crate::security::fs::write_private(&staged, &bytes)?;
-    std::fs::rename(&staged, dir.join(JOURNAL_FILE))?;
+    std::fs::rename(&staged, path)?;
     Ok(())
 }
 
